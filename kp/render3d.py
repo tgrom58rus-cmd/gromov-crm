@@ -1,0 +1,431 @@
+"""3D-картинка сруба (PNG) для КП, ботов и CRM.
+
+Та же геометрия, что у живой модели на сайте (assets/k3d/k3d.js): венцы со сдвигом в полбревна,
+остатки в чашу / в лапу / дикий стиль (остатки разной длины в шахматном порядке), фронтоны со слегами,
+перегородки, веранда, выносы. Брёвна не идеальные — как при ручной рубке: диаметр каждого бревна
+случайный в выбранном диапазоне (20–25 или 25–32 см), сбег от комля к вершине, лёгкая кривизна.
+Рендер — свой z-буфер на numpy (без браузера и видеокарты), сглаживание за счёт 2× суперсэмплинга.
+"""
+import io
+import math
+import random
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlencode
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = Path(__file__).resolve().parent
+FONT = ROOT / 'assets' / 'fonts' / 'DejaVuSans.ttf'
+FONT_B = ROOT / 'assets' / 'fonts' / 'DejaVuSans-Bold.ttf'
+
+DEF = dict(type='баня', L=6.0, W=4.0, floors=1, H1=2.5, H2=2.5, R=0.0, d='20-25', cut='чаша', flat=False,
+           part='none', part2='same', ext='none', vl=2.0, vw=4.0, ol=2.0)
+CUT_CODE = {'чаша': 'ch', 'дикий': 'dk', 'лапа': 'lp'}
+CODE_CUT = {v: k for k, v in CUT_CODE.items()}
+
+
+def _f(v, default, lo, hi):
+    try:
+        x = float(str(v).replace(',', '.'))
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(x):
+        return default
+    return round(min(hi, max(lo, x)), 2)
+
+
+def from_query(q):
+    """Короткие параметры ссылки на модель → параметры сруба (с ограничениями)."""
+    g = q.get
+    S = dict(DEF)
+    S['type'] = 'дом' if g('t') in ('d', 'дом') else 'баня'
+    S['L'] = _f(g('L'), 6, 2, 16); S['W'] = _f(g('W'), 4, 2, 16)
+    S['floors'] = 2 if str(g('f')) == '2' else 1
+    S['H1'] = _f(g('h'), 2.5, 1.5, 4); S['H2'] = _f(g('h2'), 2.5, .8, 4)
+    S['R'] = _f(g('r'), 0, 0, 5)
+    S['d'] = '25-32' if g('d') == '25-32' else '20-25'
+    S['cut'] = CODE_CUT.get(g('c'), g('c') if g('c') in CUT_CODE else 'чаша')
+    S['flat'] = str(g('fc')) == '1'
+    S['part'] = g('p') if g('p') in ('1', '2') else 'none'
+    S['part2'] = 'none' if g('p2') == 'n' else 'same'
+    S['ext'] = {'v': 'veranda', 'o': 'overhang'}.get(g('e'), 'none')
+    S['vl'] = _f(g('vl'), 2, .5, 6); S['vw'] = _f(g('vw'), 4, .5, 16); S['ol'] = _f(g('ol'), 2, .5, 12)
+    return S
+
+
+def from_result(r):
+    """Результат калькулятора (calc_banya / result_from_data или CRM) → параметры модели."""
+    g = r.get
+    pc = g('partition_count')
+    part = str(pc) if pc in (1, 2) else ('1' if g('partitions') else 'none')
+    ext = g('extension_mode') or ('veranda' if g('veranda_length') and g('veranda_width') else 'none')
+    return dict(DEF, type=g('project_type') or 'баня', L=float(g('L', g('length', 6))), W=float(g('W', g('width', 4))),
+                floors=int(g('floors') or 1), H1=float(g('H', g('height', 2.5))), H2=float(g('H2') or g('height2') or g('H', 2.5)),
+                R=float(g('ridge') or 0), d=g('D') or g('diameter') or '20-25', cut=g('cut_style') if g('cut_style') in CUT_CODE else 'чаша',
+                flat=bool(g('flat_crown')), part=part, part2='same' if g('partitions2', True) else 'none', ext=ext,
+                vl=float(g('veranda_length') or 2), vw=float(g('veranda_width') or 4), ol=float(g('overhang_length') or 2))
+
+
+def to_query(S):
+    m = lambda x: ('%g' % round(float(x), 2))
+    q = dict(t='d' if S['type'] == 'дом' else 'b', L=m(S['L']), W=m(S['W']), f=int(S['floors']), h=m(S['H1']))
+    if int(S['floors']) == 2:
+        q['h2'] = m(S['H2'])
+    q['r'] = m(S['R']); q['d'] = S['d']; q['c'] = CUT_CODE.get(S['cut'], 'ch')
+    if S['flat']:
+        q['fc'] = 1
+    if S['part'] in ('1', '2'):
+        q['p'] = S['part']
+        if int(S['floors']) == 2 and S['part2'] == 'none':
+            q['p2'] = 'n'
+    if S['ext'] == 'veranda':
+        q.update(e='v', vl=m(S['vl']), vw=m(S['vw']))
+    elif S['ext'] == 'overhang':
+        q.update(e='o', ol=m(S['ol']))
+    return urlencode(q)
+
+
+# ------------------------------------------------------------------ геометрия
+def build_logs(S):
+    """Список брёвен: (длина, масштаб радиуса, ось, центр, вид, seed). Длинная сторона — по X."""
+    A, B = max(S['L'], S['W']), min(S['L'], S['W'])
+    dmin, dmax = (.25, .32) if S['d'] == '25-32' else (.20, .25)
+    dm = (dmin + dmax) / 2; r = dm / 2; p = dm * .8
+    wild = S['cut'] == 'дикий'
+    e = r * .85 if S['cut'] == 'лапа' else .32
+
+    def end_len(i, side, cross):
+        if not wild:
+            return e
+        j = random.Random(i * 31 + side * 7 + cross * 3).random()
+        return (.62 if (i + side + cross) % 2 else .26) + (j - .5) * .08
+
+    two = int(S['floors']) == 2
+    Ht = S['H1'] + (S['H2'] if two else 0)
+    n = max(4, round(Ht / p)); n1 = max(2, round(S['H1'] / p))
+    yL = lambda i: r + i * p
+    yS = lambda i: r + i * p + p / 2
+    top = yS(n - 1) + r
+    ver, oh = S['ext'] == 'veranda', S['ext'] == 'overhang'
+    vl = S['vl'] if ver else 0; vw = min(S['vw'], B) if ver else 0
+    full = ver and vw > B - .3
+    extX = vl + .1 if ver else (S['ol'] / 2 if oh else 0)
+    flat = bool(S['flat']); emax = .66 if wild else e
+    out = []
+
+    def add(length, rs, axis, x, y, z, kind='wall', course=0):
+        if length > .05:
+            out.append((length, rs, axis, (x, y, z), kind, course))
+
+    for z in (-B / 2, B / 2):
+        for i in range(n):
+            x0, x1 = -A / 2 - end_len(i, 0, 0), A / 2 + end_len(i, 1, 0)
+            if oh and i == n - 1:
+                x1 = A / 2 + max(e, S['ol'] / 2)
+            if full and i in (0, n - 1):
+                x1 = A / 2 + vl + e
+            if flat and i == 0:
+                add(x1 - x0, 1.06, 'x', (x0 + x1) / 2, r * .8, z, 'crown', i)
+            else:
+                add(x1 - x0, 1, 'x', (x0 + x1) / 2, yL(i), z, 'wall', i)
+    for x in (-A / 2, A / 2):
+        for i in range(n):
+            z0, z1 = -B / 2 - end_len(i, 0, 1), B / 2 + end_len(i, 1, 1)
+            if flat and i == 0:
+                add(z1 - z0, 1.3, 'z', x, r * 1.05, (z0 + z1) / 2, 'crown', i)
+            else:
+                add(z1 - z0, 1, 'z', x, yS(i), (z0 + z1) / 2, 'wall', i)
+    npart = n1 if two and S['part2'] == 'none' else n
+    if S['part'] in ('1', '2'):
+        for i in range(npart):
+            z0, z1 = -B / 2 - end_len(i + 1, 0, 1), B / 2 + end_len(i + 1, 1, 1)
+            add(z1 - z0, .96, 'z', 0, r * 1.05 if flat and i == 0 else yS(i), (z0 + z1) / 2, 'part', i)
+    if S['part'] == '2':
+        zp = B * .12
+        for i in range(npart):
+            x1 = A / 2 + end_len(i + 1, 1, 0)
+            add(x1, .96, 'x', x1 / 2, yL(i), zp, 'part', i)
+    if S['R'] > 0:
+        m = max(1, round(S['R'] / p))
+        for x in (-A / 2, A / 2):
+            for k in range(1, m + 1):
+                hw = B / 2 * (1 - (k - .5) * p / S['R'])
+                if hw < .2:
+                    break
+                add(2 * hw + .15, 1, 'z', x, yS(n - 1 + k), 0, 'gable', n + k)
+        q = max(1, round(B / 2 / 1.5)); x0 = -A / 2 - emax - .45; x1 = A / 2 + emax + .45 + extX
+        add(x1 - x0, .92, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] + r * .2, 0, 'gable', 99)
+        for j in range(1, q + 1):
+            t = j / (q + 1)
+            for sg in (-1, 1):
+                add(x1 - x0, .92, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] * t + r * .5, sg * B / 2 * (1 - t), 'gable', 99)
+    if ver:
+        xf = A / 2 + vl
+        if not full:
+            for z in (-vw / 2, vw / 2):
+                for i in (0, n - 1):
+                    add(vl + e + r, 1, 'x', A / 2 - r + (vl + e + r) / 2, yL(i), z, 'ver', i)
+        for i in (0, n - 1):
+            add(vw + 2 * e, 1, 'z', xf, yS(i), 0, 'ver', i)
+        for z in (-vw / 2, vw / 2):
+            add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
+    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, r=r, dmin=dmin, dmax=dmax)
+    return out, info
+
+
+# ------------------------------------------------------------------ сетка бревна
+RS = 16  # граней по окружности
+
+
+def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
+    """Вершины, нормали, атрибуты и треугольники одного бревна (неидеального, как при ручной рубке)."""
+    x, y, z = c
+    rnd = random.Random(hash((round(x * 37), round(y * 41), round(z * 43), axis)) & 0xffffffff)
+    rad = (dmin + rnd.random() * (dmax - dmin)) / 2 * rs
+    taper = .86 + rnd.random() * .06                      # сбег: вершина тоньше комля
+    butt = (course + (1 if axis == 'z' else 0)) % 2 == 0   # комли чередуем по венцам
+    wild = kind != 'crown' and _CTX.get('wild')
+    bow = (.012 + rnd.random() * .02) * (2.2 if wild else 1) * min(1, length / 4)
+    bow_a = rnd.random() * math.tau
+    s1, s2 = rnd.random() * 10, rnd.random() * 10
+    hs = max(3, int(length * 1.6))
+    ang = np.linspace(0, math.tau, RS + 1)[:-1]
+    t = np.linspace(0, 1, hs + 1)
+    T_, A_ = np.meshgrid(t, ang, indexing='ij')
+    ly = -length / 2 + T_ * length
+    rr = rad * (np.where(butt, 1 - (1 - taper) * T_, taper + (1 - taper) * T_))
+    if wild:
+        k = 1 + .11 * np.sin(ly * 1.5 + s1) + .07 * np.sin(A_ * 3 + ly * 1.1 + s2) + .045 * np.sin(ly * 4.1 + s2)
+    else:   # ручная рубка: лёгкие неровности, без «трубы»
+        k = 1 + .035 * np.sin(ly * 1.3 + s1) + .025 * np.sin(A_ * 2 + ly * .9 + s2) + .015 * np.sin(ly * 3.7 + s2)
+    rr = rr * k
+    bend = np.sin(np.pi * T_) * bow
+    lx = np.cos(A_) * rr + math.cos(bow_a) * bend
+    lz = np.sin(A_) * rr + math.sin(bow_a) * bend
+    nx, nz = np.cos(A_), np.sin(A_)
+    V = np.stack([lx, ly, lz], -1).reshape(-1, 3)
+    N = np.stack([nx, np.zeros_like(nx), nz], -1).reshape(-1, 3)
+    U = (A_ / math.tau).reshape(-1)
+    CAP = np.zeros(len(V))
+    idx = lambda i, j: i * RS + (j % RS)
+    tris = []
+    for i in range(hs):
+        for j in range(RS):
+            a, b, c2, d = idx(i, j), idx(i, j + 1), idx(i + 1, j), idx(i + 1, j + 1)
+            tris += [(a, c2, b), (b, c2, d)]
+    # торцы: центр + кольцо, нормаль вдоль оси, координата «радиус» для годовых колец
+    base = len(V)
+    capV, capN, capU, capC = [], [], [], []
+    for end, sgn in ((0, -1), (hs, 1)):
+        ring = V[end * RS:(end + 1) * RS]
+        cen = ring.mean(0)
+        capV += [cen] + list(ring); capN += [(0, sgn, 0)] * (RS + 1); capU += [0] * (RS + 1); capC += [0] + [1] * RS
+        o = base + (0 if sgn < 0 else RS + 1)
+        for j in range(RS):
+            tris.append((o, o + 1 + j, o + 1 + (j + 1) % RS))
+    V = np.vstack([V, np.array(capV)]); N = np.vstack([N, np.array(capN, float)])
+    U = np.concatenate([U, capU]); CAP = np.concatenate([CAP, np.array(capC, float) + .0001])
+    # локальные оси → мировые
+    if axis == 'x':
+        P = np.stack([V[:, 1], V[:, 0], V[:, 2]], -1); NN = np.stack([N[:, 1], N[:, 0], N[:, 2]], -1)
+    elif axis == 'z':
+        P = np.stack([V[:, 0], V[:, 2], V[:, 1]], -1); NN = np.stack([N[:, 0], N[:, 2], N[:, 1]], -1)
+    else:
+        P, NN = V.copy(), N.copy()
+    P = P + np.array([x, y, z])
+    tint = .9 + rnd.random() * .14
+    seed = rnd.random() * 100
+    return P, NN, U, CAP, np.array(tris), tint, seed, kind
+
+
+_CTX = {}
+
+
+# ------------------------------------------------------------------ рендер
+def _normalize(v):
+    return v / np.linalg.norm(v)
+
+
+def render(S, width=1200, height=800, labels=True, title=True):
+    logs, info = build_logs(S)
+    _CTX['wild'] = S['cut'] == 'дикий'
+    meshes = [_log_mesh(*lg, info['dmin'], info['dmax']) for lg in logs]
+    ss = 2
+    W_, H_ = width * ss, height * ss
+    # камера: тот же ракурс, что у живой модели
+    center = np.array([info['extX'] / 2, info['top'] * .42, 0])
+    vdir = _normalize(np.array([1, .62, 1.25]))
+    dist = max(info['A'] + info['extX'], info['B'], info['top']) * 3.2
+    eye = center + vdir * dist
+    fwd = _normalize(center - eye); right = _normalize(np.cross(fwd, [0, 1, 0])); up = np.cross(right, fwd)
+    fov = math.radians(30); f = 1 / math.tan(fov / 2)
+
+    def project(P):
+        d = P - eye
+        xc, yc, zc = d @ right, d @ up, d @ fwd
+        return np.stack([xc / zc * f, yc / zc * f, zc], -1)
+
+    allP = np.vstack([m[0] for m in meshes] + [np.array([[-info['A'] / 2 - 1, 0, info['B'] / 2 + 1], [info['A'] / 2 + info['extX'] + 1, 0, -info['B'] / 2 - 1]])])
+    pr = project(allP)
+    mn, mx = pr[:, :2].min(0), pr[:, :2].max(0)
+    top_pad = .16 if title else .07
+    sc = min(W_ * .86 / (mx[0] - mn[0]), H_ * (1 - top_pad - .1) / (mx[1] - mn[1]))
+    ox = W_ / 2 - (mn[0] + mx[0]) / 2 * sc
+    oy = H_ * (top_pad + (1 - top_pad - .06)) / 2 + (mn[1] + mx[1]) / 2 * sc
+    to_screen = lambda q: np.stack([ox + q[..., 0] * sc, oy - q[..., 1] * sc, q[..., 2]], -1)
+
+    zbuf = np.full((H_, W_), np.inf, np.float32)
+    cbuf = np.zeros((H_, W_, 3), np.uint8)      # цвет сразу при растеризации — так меньше памяти
+    sun = _normalize(np.array([9, 16, 7.]))
+    fill = _normalize(np.array([-10, 6, -8.]))
+    side = np.array([232, 176, 102], np.float32)
+    capc = np.array([238, 205, 148], np.float32); bark = np.array([150, 102, 56], np.float32)
+
+    def shade(n, u, cr, tint, seed):
+        n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
+        light = .74 + .08 * n[:, 1] + .46 * np.clip(n @ sun, 0, 1) + .1 * np.clip(n @ fill, 0, 1)
+        if cr.max() > 0:   # торец: годичные кольца и кора по краю
+            rad = np.clip(cr - .0001, 0, 1)
+            rings = 1 - .11 * (np.sin(rad * 48 + seed) > .55) - .05 * np.sin(rad * 17 + seed)
+            col = np.where((rad > .9)[:, None], bark[None], capc[None] * rings[:, None])
+            col = np.where((cr > 0)[:, None], col, side[None] * tint)
+        else:
+            grain = 1 + .055 * np.sin(u * math.tau * 9 + seed) + .035 * np.sin(u * math.tau * 23 + seed * 2.3) + .02 * np.sin(u * math.tau * 51 + seed)
+            col = side[None] * (grain * tint)[:, None]
+        col = col * light[:, None]
+        gray = col.mean(1, keepdims=True); col = gray + (col - gray) * 1.12   # тёплая сосна, как на фото
+        return np.clip(col, 0, 255).astype(np.uint8)
+    for P, N, U, CAP, tris, tint, seed, kind in meshes:
+        Q = to_screen(project(P))
+        facing = (N @ (-vdir)) > -.25            # отсечь задние грани (быстрее вдвое)
+        for t in tris:
+            if not facing[t].any():
+                continue
+            a, b, c = Q[t[0]], Q[t[1]], Q[t[2]]
+            x0 = int(max(0, math.floor(min(a[0], b[0], c[0])))); x1 = int(min(W_ - 1, math.ceil(max(a[0], b[0], c[0]))))
+            y0 = int(max(0, math.floor(min(a[1], b[1], c[1])))); y1 = int(min(H_ - 1, math.ceil(max(a[1], b[1], c[1]))))
+            if x1 < x0 or y1 < y0:
+                continue
+            area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            if abs(area) < 1e-9:
+                continue
+            xs = np.arange(x0, x1 + 1) + .5; ys = np.arange(y0, y1 + 1) + .5
+            X, Y = np.meshgrid(xs, ys)
+            w0 = ((b[0] - X) * (c[1] - Y) - (b[1] - Y) * (c[0] - X)) / area
+            w1 = ((c[0] - X) * (a[1] - Y) - (c[1] - Y) * (a[0] - X)) / area
+            w2 = 1 - w0 - w1
+            inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+            if not inside.any():
+                continue
+            zz = w0 * a[2] + w1 * b[2] + w2 * c[2]
+            zb = zbuf[y0:y1 + 1, x0:x1 + 1]
+            m = inside & (zz < zb)
+            if not m.any():
+                continue
+            zb[m] = zz[m]
+            a0, a1, a2 = w0[m], w1[m], w2[m]
+            n = a0[:, None] * N[t[0]] + a1[:, None] * N[t[1]] + a2[:, None] * N[t[2]]
+            u = a0 * U[t[0]] + a1 * U[t[1]] + a2 * U[t[2]]
+            cr = a0 * CAP[t[0]] + a1 * CAP[t[1]] + a2 * CAP[t[2]]
+            cbuf[y0:y1 + 1, x0:x1 + 1][m] = shade(n, u, cr, tint, seed)
+
+    # фон и мягкая тень на земле
+    yy = np.linspace(0, 1, H_, dtype=np.float32)[:, None]
+    col_bg = (np.array([244, 237, 224], np.float32) * (1 - yy[..., None]) + np.array([226, 214, 190], np.float32) * yy[..., None])  # H×1×3
+    shadow = Image.new('L', (W_, H_), 0); sd = ImageDraw.Draw(shadow)
+    A, B, top = info['A'], info['B'], info['top']
+    shift = np.array([-sun[0], 0, -sun[2]]) / sun[1] * top * .55
+    foot = np.array([[-A / 2 - .3, 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, B / 2 + .3], [-A / 2 - .3, 0, B / 2 + .3]])
+    pts = np.vstack([foot, foot + shift])
+    sp = to_screen(project(pts))[:, :2]
+    from math import atan2
+    cxy = sp.mean(0); hull = sorted(sp.tolist(), key=lambda q: atan2(q[1] - cxy[1], q[0] - cxy[0]))
+    sd.polygon([tuple(q) for q in hull], fill=95)
+    core = np.array([[-A / 2, 0, -B / 2], [A / 2, 0, -B / 2], [A / 2, 0, B / 2], [-A / 2, 0, B / 2]])
+    sd.polygon([tuple(q) for q in to_screen(project(core))[:, :2].tolist()], fill=140)
+    shadow = np.asarray(shadow.filter(ImageFilter.GaussianBlur(18 * ss)), np.float32)[..., None] / 255
+    img = (col_bg * (1 - shadow * .42)).astype(np.uint8); del shadow
+
+    hit = np.isfinite(zbuf)
+    img[hit] = cbuf[hit]; del cbuf
+    # тонкий контур по перепадам глубины — брёвна читаются чётче
+    zf = np.where(hit, zbuf, zbuf[hit].max() * 1.5 if hit.any() else 0).astype(np.float32); del zbuf
+    edge = np.zeros(zf.shape, bool)
+    edge[:, 1:] |= np.abs(np.diff(zf, axis=1)) > .06
+    edge[1:, :] |= np.abs(np.diff(zf, axis=0)) > .06
+    del zf
+    em = edge & hit
+    img[em] = (img[em] * .8).astype(np.uint8)
+    im = Image.fromarray(img).resize((width, height), Image.LANCZOS)
+
+    d = ImageDraw.Draw(im)
+    if labels:
+        font = ImageFont.truetype(str(FONT_B), max(13, width // 70))
+        m_ = lambda v: ('%g' % round(v, 1)).replace('.', ',')
+        e = info['emax']
+
+        def pt(p):
+            q = to_screen(project(np.array([p])))[0]
+            return q[0] / ss, q[1] / ss
+
+        def pill(text, xy):
+            w = d.textlength(text, font=font); h = font.size
+            x, y = xy
+            d.rounded_rectangle((x - w / 2 - 9, y - h / 2 - 5, x + w / 2 + 9, y + h / 2 + 5), radius=h, fill=(255, 253, 248), outline=(214, 196, 160))
+            d.text((x - w / 2, y - h / 2 - 1), text, font=font, fill=(36, 56, 43))
+
+        zf_ = B / 2 + e + .45; xr = A / 2 + e + .45 + info['extX']
+        for p1, p2 in (((-A / 2, 0, zf_), (A / 2, 0, zf_)), ((xr, 0, -B / 2), (xr, 0, B / 2))):
+            d.line([pt(p1), pt(p2)], fill=(138, 90, 43), width=2)
+        pill(m_(A) + ' м', pt((0, 0, zf_)))
+        pill(m_(B) + ' м', pt((xr, 0, 0)))
+        xh = -A / 2 - e - .35
+        d.line([pt((xh, 0, zf_)), pt((xh, top, zf_))], fill=(138, 90, 43), width=2)
+        two = int(S['floors']) == 2
+        pill((m_(S['H1']) + ' + ' + m_(S['H2']) if two else m_(S['H1'])) + ' м', pt((xh, top / 2, zf_)))
+        if S['R'] > 0:
+            pill('фронтон ' + m_(S['R']) + ' м', pt((-A / 2 - e - .2, top + S['R'] * .45, 0)))
+        if S['ext'] == 'veranda':
+            pill('веранда ' + m_(S['vl']) + ' × ' + m_(min(S['vw'], B)) + ' м', pt((A / 2 + S['vl'] + .2, top + .35, 0)))
+    if title:
+        tf = ImageFont.truetype(str(FONT_B), max(16, width // 44)); sf = ImageFont.truetype(str(FONT), max(12, width // 80))
+        m_ = lambda v: ('%g' % round(v, 1)).replace('.', ',')
+        kind = 'Дом' if S['type'] == 'дом' else 'Баня'
+        d.text((width * .035, height * .035), f"{kind} {m_(S['L'])} × {m_(S['W'])} м", font=tf, fill=(36, 56, 43))
+        sub = f"{'2 этажа' if int(S['floors']) == 2 else '1 этаж'} · бревно {S['d'].replace('-', '–')} см · " + {'чаша': 'рубка в чашу', 'дикий': 'дикий стиль', 'лапа': 'рубка в лапу'}[S['cut']]
+        d.text((width * .035, height * .035 + tf.size * 1.35), sub, font=sf, fill=(122, 110, 93))
+        brand = 'ГРОМОВ ЛЕС · 3D-модель сруба'
+        d.text((width - width * .035 - d.textlength(brand, font=sf), height - height * .035 - sf.size), brand, font=sf, fill=(176, 122, 60))
+    out = io.BytesIO(); im.save(out, 'PNG', optimize=True)
+    return out.getvalue()
+
+
+@lru_cache(maxsize=64)
+def _cached(query, width, height, labels, title):
+    from urllib.parse import parse_qsl
+    return render(from_query(dict(parse_qsl(query))), width, height, labels, title)
+
+
+def png(S, width=1200, height=800, labels=True, title=True):
+    """PNG по параметрам (кэш по ссылке модели)."""
+    return _cached(to_query(S), int(width), int(height), bool(labels), bool(title))
+
+
+DEFAULT_SITE = 'https://bana-1-timmm.mia0.amvera.tech'
+
+
+def site_url():
+    import os
+    return (os.getenv('SITE_URL', '').strip().rstrip('/') or DEFAULT_SITE)
+
+
+def model_url(r):
+    """Ссылка «посмотреть свой сруб в 3D» по результату расчёта."""
+    return site_url() + '/model?' + to_query(from_result(r))
+
+
+def result_png(r, width=1200, height=800):
+    """PNG 3D-модели по результату расчёта (одна и та же картинка для бота, PDF и CRM — из кэша)."""
+    return png(from_result(r), width, height)

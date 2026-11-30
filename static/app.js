@@ -326,7 +326,7 @@
   function focusLast() { var ins = tbody.querySelectorAll('input[data-k=label]'); if (ins.length) ins[ins.length - 1].select(); }
 
   var timer = null, seq = 0;
-  function calc(force) {
+  function calc(force, modelOnly) {
     var body = {}; PARAMS.forEach(function (n) { body[n] = val(n); });
     var my = ++seq;
     fetch('/kp/calc', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': csrf}, body: JSON.stringify(body)})
@@ -335,10 +335,29 @@
         if (my !== seq) return;
         if (!d.ok) { errEl.textContent = d.error || 'Проверьте параметры'; errEl.hidden = false; return; }
         errEl.hidden = true;
+        model(d);
+        if (modelOnly) return;
         var custom = rows.filter(function (r) { return r.custom; });
         rows = d.items.map(function (it) { return {label: it[0], amount: it[1], on: true, custom: false}; }).concat(custom);
         render();
       }).catch(function () { errEl.textContent = 'Нет связи с сервером'; errEl.hidden = false; });
+  }
+  // 3D-модель: картинка (рисуется на сервере ~5 с) и ссылка для клиента
+  var mImg = document.getElementById('kp-model'), mWait = document.getElementById('kp-model-wait'), lastQ = '', mTimer = null;
+  function model(d) {
+    if (!d.model_q || !mImg) return;
+    document.getElementById('kp-link').value = d.model_url;
+    document.getElementById('kp-copy').dataset.copy = d.model_url;
+    document.getElementById('kp-open').href = d.model_url;
+    if (d.model_q === lastQ) return;
+    lastQ = d.model_q; clearTimeout(mTimer);
+    mWait.textContent = 'Рисуем модель…'; mWait.hidden = false; mImg.classList.add('busy');
+    mTimer = setTimeout(function () {
+      var q = lastQ, im = new Image();
+      im.onload = function () { if (q !== lastQ) return; mImg.src = im.src; mImg.hidden = false; mWait.hidden = true; mImg.classList.remove('busy'); };
+      im.onerror = function () { if (q === lastQ) mWait.textContent = 'Не получилось нарисовать модель'; };
+      im.src = '/kp/model.png?' + q;
+    }, 700);
   }
   function vis() {
     var f2 = val('floors') === '2', p = val('partitions'), ext = val('extension_mode'), dm = val('delivery_mode');
@@ -363,7 +382,7 @@
     var body = {}; PARAMS.forEach(function (n) { body[n] = val(n); }); p.value = JSON.stringify(body); form.appendChild(p);
   });
   vis();
-  if (rows.length) render(); else calc();
+  if (rows.length) { render(); calc(false, true); } else calc();
 })();
 
 // карточка клиента: показать текущий этап в ленте этапов (на телефоне лента прокручивается)

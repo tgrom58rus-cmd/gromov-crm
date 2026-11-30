@@ -374,7 +374,14 @@ def _scheme(c, r, x, y, w, h):
         _arrow_dim(c, vx + max(vww, bw) + 16, vy, vx + max(vww, bw) + 16, vy + vhh, f'{_m(vw)} м', side='right')
 
 
-def _page2(c, r, number):
+def _page3d(c, r, number):
+    """Страница с 3D-моделью сруба: картинка, ссылка и QR-код на живую модель."""
+    from . import render3d
+    png = render3d.result_png(r)
+    url = render3d.model_url(r)
+    from PIL import Image
+    with Image.open(io.BytesIO(png)) as im:
+        buf = io.BytesIO(); im.convert('RGB').save(buf, 'JPEG', quality=88, optimize=True); buf.seek(0)
     c.setFillColor(PAPER); c.rect(0, 0, W, H, stroke=0, fill=1)
     hh = 54
     c.setFillColor(DARK); c.rect(0, H - hh, W, hh, stroke=0, fill=1)
@@ -382,6 +389,56 @@ def _page2(c, r, number):
     _logo(c, M, H - 28, scale=.78)
     c.setFont('Sans', 7.8); c.setFillColor(HexColor('#c9d3c2'))
     c.drawRightString(W - M, H - 32, (f'КП № GL-{number} · ' if number else '') + 'страница 2')
+
+    y = H - hh - 34
+    _tracked(c, M, y, '3D-МОДЕЛЬ', 'Sans', 6.8, BRONZE, 1.6)
+    c.setFont('Serif', 21); c.setFillColor(TEXT); c.drawString(M, y - 26, 'Так будет выглядеть ваш сруб')
+    iw = W - 2 * M; ih = iw / 1.5
+    iy = y - 40 - ih
+    c.setStrokeColor(LINE); c.setLineWidth(.8); c.roundRect(M - .5, iy - .5, iw + 1, ih + 1, 7, stroke=1, fill=0)
+    _rounded_image(c, ImageReader(buf), M, iy, iw, ih, r=7)
+    c.linkURL(url, (M, iy, M + iw, iy + ih), relative=0)
+    _para(c, 'Модель построена по вашим размерам. Брёвна — как при ручной рубке: каждое своего диаметра, со сбегом и живой формой.', M, iy - 12, iw, size=7.8)
+
+    # кнопка и QR-код на живую модель
+    by = iy - 46
+    bw = 250
+    c.setFillColor(SOFT); c.setStrokeColor(LINE); c.roundRect(M, by - 150, W - 2 * M, 150, 8, stroke=1, fill=1)
+    by -= 18
+    c.setFont('Serif', 16); c.setFillColor(TEXT); c.drawString(M + 18, by - 6, 'Посмотрите свой сруб со всех сторон')
+    by -= 22
+    c.setFillColor(INK); c.roundRect(M + 18, by - 34, bw, 34, 6, stroke=0, fill=1)
+    c.setFont('Sans', 10.5); c.setFillColor(HexColor('#ffffff'))
+    c.drawCentredString(M + 18 + bw / 2, by - 21, 'Открыть модель и повращать  →')
+    c.linkURL(url, (M + 18, by - 34, M + 18 + bw, by), relative=0)
+    _para(c, 'Модель открывается в браузере на телефоне или компьютере: её можно вращать, смотреть фасад, бок и планировку. '
+             'Ссылку можно переслать родным — увидят только ваш сруб.', M + 18, by - 44, 300, size=7.6)
+    try:
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        qs = 104
+        w = qr.QrCodeWidget(url, barLevel='M'); b0 = w.getBounds()
+        d = Drawing(qs, qs, transform=[qs / (b0[2] - b0[0]), 0, 0, qs / (b0[3] - b0[1]), 0, 0]); d.add(w)
+        qx = W - M - 18 - qs; qy = iy - 46 - 150 + 22
+        c.setFillColor(HexColor('#ffffff')); c.roundRect(qx - 5, qy - 5, qs + 10, qs + 10, 6, stroke=0, fill=1)
+        renderPDF.draw(d, c, qx, qy)
+        c.linkURL(url, (qx, qy, qx + qs, qy + qs), relative=0)
+        c.setFont('Sans', 7.2); c.setFillColor(MUTED)
+        c.drawCentredString(qx + qs / 2, qy - 15, 'Наведите камеру телефона')
+    except Exception:
+        pass
+    _footer(c)
+
+
+def _page2(c, r, number, page=2):
+    c.setFillColor(PAPER); c.rect(0, 0, W, H, stroke=0, fill=1)
+    hh = 54
+    c.setFillColor(DARK); c.rect(0, H - hh, W, hh, stroke=0, fill=1)
+    c.setFillColor(BRONZE); c.rect(0, H - hh - 1.2, W, 1.2, stroke=0, fill=1)
+    _logo(c, M, H - 28, scale=.78)
+    c.setFont('Sans', 7.8); c.setFillColor(HexColor('#c9d3c2'))
+    c.drawRightString(W - M, H - 32, (f'КП № GL-{number} · ' if number else '') + f'страница {page}')
 
     # схема
     y = H - hh - 34
@@ -452,6 +509,12 @@ def build(r):
     c.setAuthor('Громов Лес')
     c.setSubject('Коммерческое предложение на сруб ручной рубки')
     _page1(c, r, number, today); c.showPage()
-    _page2(c, r, number); c.showPage()
+    page = 2
+    try:
+        _page3d(c, r, number); c.showPage(); page = 3
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('3D page skipped')
+    _page2(c, r, number, page); c.showPage()
     c.save()
     return buf.getvalue()

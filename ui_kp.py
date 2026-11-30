@@ -76,6 +76,11 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 </div>
 
 <div class="sticky-col">
+<section class="panel kp-3d"><header class="ph"><h2>3D-модель</h2><a class="muted small" id="kp-open" href="#" target="_blank" rel="noopener">открыть ↗</a></header><div class="pb">
+<div class="kp-3d-img"><img id="kp-model" alt="3D-модель сруба" hidden><span id="kp-model-wait" class="muted">Модель появится после расчёта…</span></div>
+<label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен
+<div class="kp-link"><input id="kp-link" readonly value="" onclick="this.select()"><button type="button" class="btn" id="kp-copy" data-copy="">Копировать</button></div></label>
+</div></section>
 <section class="panel"><header class="ph"><h2>Позиции КП</h2></header><div class="pb">
 <div id="kp-error" class="err" hidden></div>
 <table class="items" id="items"><tbody></tbody></table>
@@ -91,7 +96,18 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
     return page('КП', body, active='kp', csrf=csrf, user=me, **kw)
 
 
-def kp_done_page(q, payload, me, csrf, **kw):
+def _model_block(model_q):
+    if not model_q:
+        return ''
+    from kp import render3d
+    url = render3d.site_url() + '/model?' + model_q
+    return (f'<section class="panel kp-3d"><header class="ph"><h2>3D-модель</h2><a class="muted small" href="{e(url)}" target="_blank" rel="noopener">открыть ↗</a></header><div class="pb">'
+            f'<div class="kp-3d-img"><img src="/kp/model.png?{e(model_q)}" alt="3D-модель сруба" loading="lazy"></div>'
+            f'<label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен<div class="kp-link"><input readonly value="{e(url)}" onclick="this.select()">'
+            f'<button type="button" class="btn" data-copy="{e(url)}">Копировать</button></div></label></div></section>')
+
+
+def kp_done_page(q, payload, me, csrf, model_q='', **kw):
     def amt(a):
         return '− ' + db.rub(-a) if a < 0 else db.rub(a)
     items = ''.join(f'<tr><td>{e(l)}</td><td class="num">{amt(a)}</td></tr>' for l, a, *_ in payload.get('items', []))
@@ -103,6 +119,7 @@ def kp_done_page(q, payload, me, csrf, **kw):
 <div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
 <a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
 {f'<a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
+{_model_block(model_q)}
 <section class="panel"><header class="ph"><h2>Позиции</h2></header><div class="pb"><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>
 {f'<p class="muted">Комментарий: {e(payload.get("note"))}</p>' if payload.get("note") else ''}</div></section></div>'''
     return page('КП готово', body, active='kp', csrf=csrf, user=me, **kw)

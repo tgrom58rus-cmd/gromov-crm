@@ -396,7 +396,22 @@ async def kp_calc(request):
         r = s.calculate({k: str(v) for k, v in p.items()})
     except (ValueError, KeyError, TypeError) as exc:
         return web.json_response({'ok': False, 'error': str(exc) or 'Проверьте параметры'})
-    return web.json_response({'ok': True, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r)})
+    from kp import render3d
+    mq = render3d.to_query(render3d.from_result(r))
+    return web.json_response({'ok': True, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r),
+                              'model_q': mq, 'model_url': render3d.site_url() + '/model?' + mq})
+
+
+async def kp_model_png(request):
+    # картинка 3D-модели для калькулятора КП (та же, что в PDF и у клиента по ссылке)
+    from kp import render3d
+    S = render3d.from_query(request.query)
+    try:
+        data = await asyncio.to_thread(render3d.png, S, 1200, 800)
+    except Exception:
+        log.exception('model.png failed')
+        raise web.HTTPInternalServerError(text='render failed')
+    return web.Response(body=data, content_type='image/png', headers={'Cache-Control': 'private, max-age=86400'})
 
 
 async def kp_make(request):
@@ -446,7 +461,14 @@ async def kp_view(request):
     q = db.quote_row(int(request.match_info['id']))
     if not q or not q['payload']:
         raise web.HTTPNotFound(text='КП не найдено')
-    return html(ui_kp.kp_done_page(q, json.loads(q['payload']), request['user'], **kw(request)))
+    payload = json.loads(q['payload'])
+    model_q = ''
+    try:
+        from kp import render3d
+        model_q = render3d.to_query(render3d.from_result(_kp_service().calculate({k: str(v) for k, v in (payload.get('params') or {}).items()})))
+    except Exception:
+        pass
+    return html(ui_kp.kp_done_page(q, payload, request['user'], model_q=model_q, **kw(request)))
 
 
 async def kp_pdf(request):
@@ -593,7 +615,7 @@ def make_app():
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
-    r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
+    r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
     r.add_post('/api/lead', api_lead); r.add_get('/health', health)
     r.add_get('/static/{name}', static)
