@@ -93,7 +93,7 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <section class="panel kp-roof"><header class="ph"><h2>Крыша и пиломатериалы</h2><span class="muted small">расчёт для нас — клиент его не видит</span></header><div class="pb">
 <div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами, м', '0.1', 'как фронтоны или 1,5')}{_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}
 {_num('roof_rate', p.get('roof_rate', ''), 'Кровельные работы, ₽/м²', '50', '1800')}{_num('lumber_price', p.get('lumber_price', ''), 'Пиломатериалы, ₽/м³', '500', '17500')}</div>
-<input type="hidden" name="lumber_off" value="{e(p.get('lumber_off', ''))}">
+<div class="fields">{_num('lumber_m3', p.get('lumber_m3', ''), 'Пиломатериалы, м³ (пусто — по таблице)', '0.01', 'по таблице')}</div>
 <div id="roof-out" class="roof-out muted">Появится после расчёта…</div>
 <div class="row"><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div>
 <p class="muted small">Кнопка добавляет строку в позиции КП (клиент увидит только название и сумму). Сумма строки обновляется при изменении размеров. Веранда и выносы в расчёт крыши не входят.</p>

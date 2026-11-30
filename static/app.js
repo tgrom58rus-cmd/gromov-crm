@@ -291,7 +291,7 @@
   var rows = (init.items || []).map(function (r) { return {label: r[0], amount: r[1], on: true, custom: !!r[2]}; });
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
                 'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
-                'roof_ridge', 'roof_over', 'roof_rate', 'lumber_price', 'lumber_off'];
+                'roof_ridge', 'roof_over', 'roof_rate', 'lumber_price', 'lumber_m3'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
@@ -300,11 +300,8 @@
     out.innerHTML = '<table class="roof-t"><tr><th colspan="3">Кровельные работы</th><th class="num">' + fmt(R.roof_cost) + '</th></tr>' +
       '<tr><td></td><td colspan="3" class="muted small">конёк ' + fnum(R.ridge, 2) + ' м · свес ' + fnum(R.over, 2) + ' м · скат ' + fnum(R.slope, 2) +
       ' м × длина ' + fnum(R.length, 2) + ' м × 2 = <b>' + fnum(R.area, 2) + ' м²</b> × ' + fnum(R.rate) + ' ₽</td></tr>' +
-      '<tr><th colspan="3">Пиломатериалы · ' + fnum(R.m3, 2) + ' м³ × ' + fnum(R.lumber_price) + ' ₽</th><th class="num">' + fmt(R.lumber_cost) + '</th></tr>' +
-      R.parts.map(function (x) {
-        return '<tr class="' + (x.on ? '' : 'off') + '"><td><input type="checkbox" data-part="' + x.key + '"' + (x.on ? ' checked' : '') + '></td><td>' + esc(x.name) +
-          '</td><td class="muted small">' + esc(x.how) + '</td><td class="num">' + fnum(x.m3, 3) + ' м³</td></tr>';
-      }).join('') + '</table>';
+      '<tr><th colspan="3">Пиломатериалы (крыша, полы, потолки)</th><th class="num">' + fmt(R.lumber_cost) + '</th></tr>' +
+      '<tr><td></td><td colspan="3" class="muted small"><b>' + fnum(R.m3, 2) + ' м³</b> (' + esc(R.m3_src) + ') × ' + fnum(R.lumber_price) + ' ₽</td></tr></table>';
     var changed = false;
     rows.forEach(function (r) {
       if (r.custom && r.label === ROOF && r.amount !== R.roof_cost) { r.amount = R.roof_cost; changed = true; }
@@ -350,15 +347,10 @@
   document.getElementById('add-row').onclick = function () { rows.push({label: 'Дополнительно', amount: 0, on: true, custom: true}); render(); focusLast(); };
   document.getElementById('add-discount').onclick = function () { rows.push({label: 'Скидка', amount: -10000, on: true, custom: true}); render(); focusLast(); };
   document.getElementById('recalc').onclick = function () { calc(true); };
-  var ar = document.getElementById('add-roof'), al = document.getElementById('add-lumber'), ro = document.getElementById('roof-out');
+  var ar = document.getElementById('add-roof'), al = document.getElementById('add-lumber');
   if (ar) ar.onclick = function () { addFixed(ROOF, roofData && roofData.roof_cost); };
   if (al) al.onclick = function () { addFixed(LUMBER, roofData && roofData.lumber_cost); };
-  if (ro) ro.addEventListener('change', function (e) {
-    var k = e.target.dataset.part; if (!k) return;
-    var h = form.querySelector('[name=lumber_off]'), off = h.value ? h.value.split(',') : [];
-    off = off.filter(function (x) { return x !== k; }); if (!e.target.checked) off.push(k);
-    h.value = off.join(','); e.stopPropagation(); calc(false, true);
-  });
+
   function focusLast() { var ins = tbody.querySelectorAll('input[data-k=label]'); if (ins.length) ins[ins.length - 1].select(); }
 
   var timer = null, seq = 0;
@@ -404,7 +396,6 @@
   }
   function show(sel, on) { form.querySelectorAll(sel).forEach(function (el) { el.hidden = !on; }); }
   form.addEventListener('input', function (e) {
-    if (e.target.dataset && e.target.dataset.part) return;
     if (e.target.closest('#items') || e.target.name === 'note' || /^client|source/.test(e.target.name || '')) { vis(); return; }
     vis(); clearTimeout(timer); timer = setTimeout(calc, 350);
   });
