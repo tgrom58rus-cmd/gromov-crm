@@ -15,7 +15,7 @@ MSK = timezone(timedelta(hours=3))   # Москва без перехода на
 
 STAGES = [
     ('new', 'Новая заявка'), ('contacted', 'Связались'), ('discuss', 'Обсуждаем проект'),
-    ('quote', 'КП отправлено'), ('contract', 'Договор / предоплата'), ('production', 'Рубим'),
+    ('quote', 'КП отправлено'), ('meeting', 'Договорились о встрече'), ('contract', 'Договор / предоплата'), ('production', 'Рубим'),
     ('delivery', 'Доставка и сборка'), ('won', 'Сдано'), ('lost', 'Отказ'),
 ]
 STAGE_NAMES = dict(STAGES)
@@ -59,6 +59,11 @@ def conn():
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute('PRAGMA table_info(quotes)')}
+        if 'payload' not in cols:
+            c.execute('ALTER TABLE quotes ADD COLUMN payload TEXT')
+        if 'user_id' not in cols:
+            c.execute('ALTER TABLE quotes ADD COLUMN user_id INTEGER')
         login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
         password = os.getenv('CRM_ADMIN_PASSWORD', '')
         if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
@@ -266,17 +271,44 @@ def add_note(cid, user_id, text):
         event(c, cid, user_id, 'note', text.strip())
 
 
-def add_quote(cid, number, total, summary, source):
+def add_quote(cid, number, total, summary, source, payload=None, user_id=None):
+    import json
     with conn() as c:
         try:
-            c.execute('INSERT INTO quotes(client_id,number,total,summary,source,created) VALUES(?,?,?,?,?,?)',
-                      (cid, number or '', int(total or 0), summary or '', source, now()))
+            c.execute('INSERT INTO quotes(client_id,number,total,summary,source,created,payload,user_id) VALUES(?,?,?,?,?,?,?,?)',
+                      (cid, number or '', int(total or 0), summary or '', source, now(),
+                       json.dumps(payload, ensure_ascii=False) if payload else None, user_id))
         except sqlite3.IntegrityError:
             return False
-        c.execute('UPDATE clients SET amount=? WHERE id=? AND (amount IS NULL OR amount=0 OR stage IN (\'new\',\'contacted\',\'discuss\',\'quote\'))',
+        c.execute('UPDATE clients SET amount=? WHERE id=? AND (amount IS NULL OR amount=0 OR stage IN (\'new\',\'contacted\',\'discuss\',\'quote\',\'meeting\'))',
                   (int(total or 0), cid))
-        event(c, cid, None, 'quote', f'Расчёт № GL-{number} · {rub(total)}' if number else f'Расчёт · {rub(total)}')
+        event(c, cid, user_id, 'quote', (f'КП № GL-{number} · {rub(total)}' if source == 'crm' else f'Расчёт № GL-{number} · {rub(total)}')
+              if number else f'Расчёт · {rub(total)}')
         return True
+
+
+def save_crm_quote(cid, number, total, summary, payload, user_id):
+    """КП, сформированное в CRM (с клиентом или без). Возвращает id записи."""
+    import json
+    if cid:
+        add_quote(cid, number, total, summary, 'crm', payload, user_id)
+        with conn() as c:
+            return c.execute('SELECT id FROM quotes WHERE client_id=? AND number=?', (cid, number)).fetchone()['id']
+    with conn() as c:
+        return c.execute('INSERT INTO quotes(client_id,number,total,summary,source,created,payload,user_id) VALUES(?,?,?,?,?,?,?,?)',
+                         (None, number, int(total), summary, 'crm', now(), json.dumps(payload, ensure_ascii=False), user_id)).lastrowid
+
+
+def quote_row(qid):
+    with conn() as c:
+        return c.execute('SELECT q.*, cl.name AS client_name, cl.phone AS client_phone, u.name AS user_name FROM quotes q '
+                         'LEFT JOIN clients cl ON cl.id=q.client_id LEFT JOIN users u ON u.id=q.user_id WHERE q.id=?', (qid,)).fetchone()
+
+
+def recent_crm_quotes(limit=15):
+    with conn() as c:
+        return c.execute("SELECT q.*, cl.name AS client_name FROM quotes q LEFT JOIN clients cl ON cl.id=q.client_id "
+                         "WHERE q.source='crm' ORDER BY q.created DESC LIMIT ?", (limit,)).fetchall()
 
 
 def quotes(cid):
@@ -430,7 +462,7 @@ def stats(days=30):
         by_source = c.execute('SELECT source, COUNT(*) n FROM clients WHERE created>? GROUP BY source ORDER BY n DESC', (since,)).fetchall()
         total = c.execute('SELECT COUNT(*) FROM clients WHERE created>?', (since,)).fetchone()[0]
         won = c.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('contract','production','delivery','won') AND created>?", (since,)).fetchone()
-        pipeline = c.execute("SELECT COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('new','contacted','discuss','quote')").fetchone()[0]
+        pipeline = c.execute("SELECT COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('new','contacted','discuss','quote','meeting')").fetchone()[0]
     return {'total': total, 'by_source': by_source, 'deals': won[0], 'deals_sum': won[1], 'pipeline': pipeline}
 
 

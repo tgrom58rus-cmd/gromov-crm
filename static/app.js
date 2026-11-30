@@ -87,3 +87,88 @@
     if (history.replaceState) { var u = new URL(location.href); u.searchParams.delete('ok'); history.replaceState(null, '', u.pathname + u.search); }
   }
 })();
+
+// ---------------------------------------------------------------- КП: калькулятор для сотрудников
+(function () {
+  var form = document.getElementById('kp-form');
+  if (!form) return;
+  var csrf = document.body.dataset.csrf;
+  var tbody = document.querySelector('#items tbody'), totalEl = document.getElementById('total'), errEl = document.getElementById('kp-error');
+  var init = JSON.parse(document.getElementById('kp-init').textContent || '{}');
+  var rows = (init.items || []).map(function (r) { return {label: r[0], amount: r[1], on: true, custom: !!r[2]}; });
+  var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
+                'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance'];
+  function val(n) {
+    var el = form.querySelector('[name="' + n + '"]'); if (!el) return '';
+    if (el.type === 'radio') { el = form.querySelector('[name="' + n + '"]:checked'); return el ? el.value : ''; }
+    if (el.type === 'checkbox') return el.checked ? '1' : '';
+    return el.value;
+  }
+  function fmt(n) { var s = Math.abs(Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' '); return (n < 0 ? '− ' : '') + s + ' ₽'; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+  function render() {
+    tbody.innerHTML = rows.map(function (r, i) {
+      return '<tr class="' + (r.on ? '' : 'off') + '"><td><input type="checkbox" data-i="' + i + '" data-k="on"' + (r.on ? ' checked' : '') + ' title="Включить в КП"></td>' +
+        '<td><input data-i="' + i + '" data-k="label" value="' + esc(r.label) + '" maxlength="90"></td>' +
+        '<td><input data-i="' + i + '" data-k="amount" value="' + r.amount + '" inputmode="numeric" class="num"></td>' +
+        '<td>' + (r.custom ? '<button type="button" class="x" data-del="' + i + '" title="Удалить">×</button>' : '') + '</td></tr>';
+    }).join('') || '<tr><td colspan="4" class="muted">Задайте размеры — позиции появятся здесь.</td></tr>';
+    total();
+  }
+  function total() {
+    var t = rows.reduce(function (s, r) { return s + (r.on ? (+r.amount || 0) : 0); }, 0);
+    totalEl.textContent = rows.length ? fmt(t) : '—';
+  }
+  tbody.addEventListener('input', function (e) {
+    var i = e.target.dataset.i, k = e.target.dataset.k; if (i === undefined) return;
+    if (k === 'on') { rows[i].on = e.target.checked; e.target.closest('tr').classList.toggle('off', !e.target.checked); }
+    else if (k === 'amount') { rows[i].amount = parseInt(e.target.value.replace(/[^\d-]/g, ''), 10) || 0; }
+    else rows[i][k] = e.target.value;
+    total();
+  });
+  tbody.addEventListener('click', function (e) { var d = e.target.dataset.del; if (d !== undefined) { rows.splice(+d, 1); render(); } });
+  document.getElementById('add-row').onclick = function () { rows.push({label: 'Дополнительно', amount: 0, on: true, custom: true}); render(); focusLast(); };
+  document.getElementById('add-discount').onclick = function () { rows.push({label: 'Скидка', amount: -10000, on: true, custom: true}); render(); focusLast(); };
+  document.getElementById('recalc').onclick = function () { calc(true); };
+  function focusLast() { var ins = tbody.querySelectorAll('input[data-k=label]'); if (ins.length) ins[ins.length - 1].select(); }
+
+  var timer = null, seq = 0;
+  function calc(force) {
+    var body = {}; PARAMS.forEach(function (n) { body[n] = val(n); });
+    var my = ++seq;
+    fetch('/kp/calc', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': csrf}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (my !== seq) return;
+        if (!d.ok) { errEl.textContent = d.error || 'Проверьте параметры'; errEl.hidden = false; return; }
+        errEl.hidden = true;
+        var custom = rows.filter(function (r) { return r.custom; });
+        rows = d.items.map(function (it) { return {label: it[0], amount: it[1], on: true, custom: false}; }).concat(custom);
+        render();
+      }).catch(function () { errEl.textContent = 'Нет связи с сервером'; errEl.hidden = false; });
+  }
+  function vis() {
+    var f2 = val('floors') === '2', p = val('partitions'), ext = val('extension_mode'), dm = val('delivery_mode');
+    show('.if-2fl', f2); show('.if-pcustom', p === 'custom'); show('.if-p2', f2 && p !== 'no');
+    show('.if-ver', ext === 'veranda'); show('.if-ovh', ext === 'overhang'); show('.if-city', dm === 'city'); show('.if-km', dm === 'manual');
+    var cm = form.querySelector('[name=client_mode]:checked'); var nc = document.getElementById('new-client');
+    if (nc && cm) nc.hidden = cm.value !== 'new';
+  }
+  function show(sel, on) { form.querySelectorAll(sel).forEach(function (el) { el.hidden = !on; }); }
+  form.addEventListener('input', function (e) {
+    if (e.target.closest('#items') || e.target.name === 'note' || /^client|source/.test(e.target.name || '')) { vis(); return; }
+    vis(); clearTimeout(timer); timer = setTimeout(calc, 350);
+  });
+  form.addEventListener('change', function (e) { if (e.target.type === 'radio' || e.target.tagName === 'SELECT' || e.target.type === 'checkbox') form.dispatchEvent(new Event('input')); });
+  form.addEventListener('submit', function (e) {
+    var on = rows.filter(function (r) { return r.on; });
+    if (!on.length) { e.preventDefault(); alert('Добавьте хотя бы одну позицию'); return; }
+    var h = document.createElement('input'); h.type = 'hidden'; h.name = 'items_json';
+    h.value = JSON.stringify(on.map(function (r) { return [r.label, +r.amount || 0, r.custom ? 1 : 0]; }));
+    form.appendChild(h);
+    var p = document.createElement('input'); p.type = 'hidden'; p.name = 'params_json';
+    var body = {}; PARAMS.forEach(function (n) { body[n] = val(n); }); p.value = JSON.stringify(body); form.appendChild(p);
+  });
+  vis();
+  if (rows.length) render(); else calc();
+})();

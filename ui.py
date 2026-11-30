@@ -25,8 +25,8 @@ def wa(phone):
 def page(title, body, user=None, active='', csrf='', overdue=0, flash=''):
     nav = ''
     if user:
-        items = [('board', '/', 'Воронка', '▦'), ('tasks', '/tasks', 'Задачи', '✓'), ('new', '/clients/new', 'Клиент', '+'),
-                 ('stats', '/stats', 'Статистика', '∑'), ('settings', '/settings', 'Настройки', '⚙')]
+        items = [('board', '/', 'Воронка', '▦'), ('tasks', '/tasks', 'Задачи', '✓'), ('kp', '/kp', 'КП', '₽'),
+                 ('new', '/clients/new', 'Клиент', '+'), ('stats', '/stats', 'Статистика', '∑'), ('settings', '/settings', 'Настройки', '⚙')]
         links = ''.join(f'<a href="{href}" class="{"on" if active == key else ""}"><span class="ic">{ic}</span><span>{label}</span>'
                         + (f'<b class="badge">{overdue}</b>' if key == 'tasks' and overdue else '') + '</a>'
                         for key, href, label, ic in items)
@@ -38,8 +38,8 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash=''):
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=3"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{fl}{body}</main><script src="/static/app.js?v=3"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=6"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{fl}{body}</main><script src="/static/app.js?v=6"></script></body></html>'''
 
 
 def login_page(error=''):
@@ -137,7 +137,10 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
         f'<li class="task{" late" if t["due"] < db.now() else ""}"><form method="post" action="/t/{t["id"]}/done"><input type="hidden" name="csrf" value="{csrf}">'
         f'<button class="check" title="Выполнено">✓</button></form><div><b>{e(t["title"])}</b>'
         f'<span>{e(db.fmt_dt(t["due"]))} · {e(t["user_name"] or "все")}</span></div></li>' for t in tasks) or '<li class="muted">Открытых задач нет — поставьте следующий шаг.</li>'
-    quote_items = ''.join(f'<li><b>{"№ GL-" + e(q["number"]) if q["number"] else "Расчёт"}</b> · {db.rub(q["total"])} · <span class="muted">{e(db.fmt_dt(q["created"]))}</span>'
+    quote_items = ''.join(f'<li><b>{"КП" if q["source"] == "crm" else "Расчёт"} {"№ GL-" + e(q["number"]) if q["number"] else ""}</b> · {db.rub(q["total"])} · <span class="muted">{e(db.fmt_dt(q["created"]))}'
+                          + (' · с сайта/бота' if q['source'] != 'crm' else '') + '</span>'
+                          + '<div class="row q-act">' + (f'<a class="btn sm" href="/kp/{q["id"]}.pdf" target="_blank">📄 PDF</a>' if q['source'] == 'crm' else '')
+                          + (f'<a class="btn sm" href="/kp?from={q["id"]}">✎ КП на основе</a>' if q['payload'] else '') + '</div>'
                           + (f'<pre>{e(q["summary"])}</pre>' if q['summary'] else '') + '</li>' for q in qts)
     ev_items = ''.join(f'<li class="ev ev-{e(ev["kind"])}"><div class="ev-h"><b>{e(ev["user_name"] or "Система")}</b><span>{e(db.fmt_dt(ev["created"]))}</span></div>'
                        f'<div class="ev-t">{e(ev["text"])}</div></li>' for ev in evs)
@@ -172,7 +175,7 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
 <label class="full">Комментарий<textarea name="comment" rows="3" maxlength="2000">{e(cl["comment"])}</textarea></label>
 <button class="btn primary">Сохранить</button></form>
 <div class="stage-select"><span class="muted">Этап:</span><select form="stage-form" name="stage" onchange="this.form.submit()">{stage_opts}</select></div></section>
-<section class="panel"><h2>Расчёты</h2><ul class="quotes">{quote_items or '<li class="muted">Расчётов из калькулятора пока нет.</li>'}</ul></section>
+<section class="panel"><div class="panel-h"><h2>Расчёты и КП</h2><a class="btn sm primary" href="/kp?client={cl["id"]}">+ Сформировать КП</a></div><ul class="quotes">{quote_items or '<li class="muted">Расчётов из калькулятора пока нет.</li>'}</ul></section>
 </div></div>'''
     return page(cl['name'], body, active='board', csrf=csrf, user=me, **kw)
 

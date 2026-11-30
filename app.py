@@ -12,6 +12,7 @@ from aiohttp import web
 import db
 import tgbot
 import ui
+import ui_kp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 log = logging.getLogger('crm')
@@ -214,6 +215,106 @@ async def stats(request):
     return html(ui.stats_page(db.stats(), request['user'], **kw(request)))
 
 
+# ---------------------------------------------------------------- КП
+def _kp_service():
+    from kp import service
+    return service
+
+
+async def kp_get(request):
+    import json
+    me = request['user']
+    client, params, items, note = None, {}, None, ''
+    if request.query.get('client', '').isdigit():
+        client = db.client(int(request.query['client']))
+    if request.query.get('from', '').isdigit():
+        q = db.quote_row(int(request.query['from']))
+        if q and q['payload']:
+            pl = json.loads(q['payload'])
+            params = pl.get('params') or {}
+            items = pl.get('items')
+            note = pl.get('note', '')
+            if q['client_id'] and not client:
+                client = db.client(q['client_id'])
+    return html(ui_kp.kp_page(params, me, client=client, items=items, note=note, recent=db.recent_crm_quotes(), **kw(request)))
+
+
+async def kp_calc(request):
+    if not hmac.compare_digest(request.headers.get('X-CSRF', ''), request['csrf']):
+        raise web.HTTPForbidden()
+    p = await request.json()
+    s = _kp_service()
+    try:
+        r = s.calculate({k: str(v) for k, v in p.items()})
+    except (ValueError, KeyError, TypeError) as exc:
+        return web.json_response({'ok': False, 'error': str(exc) or 'Проверьте параметры'})
+    return web.json_response({'ok': True, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r)})
+
+
+async def kp_make(request):
+    import json
+    d = await request.post()
+    me = request['user']
+    s = _kp_service()
+    try:
+        params = json.loads(d.get('params_json') or '{}')
+        items = [(str(l)[:90], int(a), 1 if len(x) and x[0] else 0) for l, a, *x in json.loads(d.get('items_json') or '[]')]
+        if not items:
+            raise ValueError('Нет позиций')
+        r = s.calculate({k: str(v) for k, v in params.items()})
+    except (ValueError, KeyError, TypeError) as exc:
+        back('/kp', f'Не получилось: {exc}')
+    note = d.get('note', '').strip()[:600]
+    name = d.get('client_name', '').strip()[:60]
+    mode = d.get('client_mode', 'none')
+    cid = None
+    if mode == 'existing' and d.get('client_id', '').isdigit() and db.client(int(d['client_id'])):
+        cid = int(d['client_id'])
+    elif mode == 'new' and (name or d.get('client_phone', '').strip()):
+        phone = d.get('client_phone', '').strip()[:30]
+        dup = db.find_by_phone(phone) if phone else None
+        if dup and dup['stage'] != 'won':
+            cid = dup['id']
+        else:
+            cid = db.create_client(name or 'Без имени', phone, d.get('source', 'other'), me['id'], me['id'], obj=s.object_line(r))
+    number = 'K' + secrets.token_hex(3).upper()
+    total = sum(a for _, a, _ in items)
+    payload = {'params': params, 'items': [[l, a, c] for l, a, c in items], 'note': note, 'client_name': name,
+               'valid_until': (__import__('datetime').datetime.now() + __import__('datetime').timedelta(days=3)).strftime('%d.%m.%Y')}
+    summary = s.summary(r) + '\n' + '\n'.join(f'{l}: {db.rub(a)}' for l, a, _ in items) + (f'\nКомментарий: {note}' if note else '')
+    qid = db.save_crm_quote(cid, number, total, summary, payload, me['id'])
+    if cid:
+        cl = db.client(cid)
+        if not cl['object']:
+            db.update_client(cid, me['id'], object=s.object_line(r))
+        if d.get('to_quote_stage') or mode == 'new':
+            if cl['stage'] in ('new', 'contacted', 'discuss'):
+                db.set_stage(cid, 'quote', me['id'])
+    back(f'/kp/{qid}', 'КП сформировано')
+
+
+async def kp_view(request):
+    import json
+    q = db.quote_row(int(request.match_info['id']))
+    if not q or not q['payload']:
+        raise web.HTTPNotFound(text='КП не найдено')
+    return html(ui_kp.kp_done_page(q, json.loads(q['payload']), request['user'], **kw(request)))
+
+
+async def kp_pdf(request):
+    import json
+    q = db.quote_row(int(request.match_info['id']))
+    if not q or not q['payload']:
+        raise web.HTTPNotFound(text='КП не найдено')
+    pl = json.loads(q['payload'])
+    s = _kp_service()
+    data, _ = await asyncio.to_thread(s.build_pdf, pl['params'], [(l, a) for l, a, *_ in pl['items']], q['number'],
+                                      pl.get('client_name') or '', pl.get('note', ''), pl.get('valid_until', ''))
+    fname = f'Gromov-Les-KP-GL-{q["number"]}.pdf'
+    return web.Response(body=data, content_type='application/pdf',
+                        headers={'Content-Disposition': f'inline; filename="{fname}"', 'Cache-Control': 'private, no-store'})
+
+
 # ---------------------------------------------------------------- настройки
 async def settings(request):
     me = request['user']
@@ -306,6 +407,8 @@ def make_app():
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
+    r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
+    r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
     r.add_post('/api/lead', api_lead); r.add_get('/health', health)
     r.add_get('/static/{name}', static)
     app.cleanup_ctx.append(tgbot.lifecycle)
