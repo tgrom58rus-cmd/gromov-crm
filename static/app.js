@@ -222,20 +222,56 @@
       adForm.querySelectorAll('.if-ovh').forEach(function (el) { el.hidden = ext !== 'overhang'; });
       adForm.querySelector('[name=delivery_mode]').value = adVal('city') ? 'city' : 'pickup';
     };
+    var adEsc = function (t) { return t.replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); };
+    // текст → HTML для редактора Авито: заголовки разделов жирным, «•»-строки списком, первая цена жирным
+    var adHtml = function (text) {
+      var out = [], list = [], priceDone = false;
+      var flush = function () { if (list.length) { out.push('<ul>' + list.map(function (li) { return '<li>' + li + '</li>'; }).join('') + '</ul>'); list = []; } };
+      text.split('\n').forEach(function (raw) {
+        var line = raw.trim();
+        if (!line) { flush(); return; }
+        var h = adEsc(line);
+        if (!priceDone && /\d ₽/.test(h)) { h = h.replace(/(\d[\d\u00a0 ]*\d ₽)/, '<b>$1</b>'); priceDone = true; }
+        if (/^[•\-–]\s*/.test(line)) { list.push(h.replace(/^[•\-–]\s*/, '')); return; }
+        flush();
+        if (line.length < 45 && /:$/.test(line)) out.push('<p><b>' + h + '</b></p>'); else out.push('<p>' + h + '</p>');
+      });
+      flush();
+      return out.join('');
+    };
+    var adPrev = function () { var t = document.getElementById('ad-text'), p = document.getElementById('ad-prev'); if (t && p) p.innerHTML = adHtml(t.value); };
+    var copyRich = function (html, plain) {
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write && window.isSecureContext) {
+        return navigator.clipboard.write([new ClipboardItem({'text/html': new Blob([html], {type: 'text/html'}), 'text/plain': new Blob([plain], {type: 'text/plain'})})])
+          .catch(function () { return legacyRich(html); });
+      }
+      return Promise.resolve(legacyRich(html));
+    };
+    var legacyRich = function (html) {
+      var d = document.createElement('div'); d.contentEditable = 'true'; d.innerHTML = html;
+      d.style.position = 'fixed'; d.style.left = '-9999px'; document.body.appendChild(d);
+      var r = document.createRange(); r.selectNodeContents(d); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+      try { document.execCommand('copy'); } catch (x) {} s.removeAllRanges(); d.remove();
+    };
+    document.addEventListener('click', function (ev) {
+      if (!ev.target.closest('#ad-copy-rich')) return;
+      var t = document.getElementById('ad-text');
+      copyRich(adHtml(t.value), t.value).then(function () { toast('Скопировано с оформлением — вставьте в описание на Авито'); });
+    });
     var adLen = function () { var t = document.getElementById('ad-text'), l = document.getElementById('ad-len'); if (t && l) l.textContent = t.value.length + ' / 7500 знаков'; };
     var adRun = function () {
       adVis();
       var q = new URLSearchParams(new FormData(adForm)); q.set('partial', '1');
       fetch('/avito-ad?' + q.toString(), {credentials: 'same-origin'}).then(function (r) { return r.text(); }).then(function (h) {
-        document.getElementById('ad-result').innerHTML = h; adLen();
+        document.getElementById('ad-result').innerHTML = h; adLen(); adPrev();
         q.delete('partial'); if (history.replaceState) history.replaceState(null, '', '/avito-ad?' + q.toString());
       });
     };
     adForm.addEventListener('input', function () { adVis(); clearTimeout(adT); adT = setTimeout(adRun, 400); });
     adForm.addEventListener('change', function () { clearTimeout(adT); adT = setTimeout(adRun, 50); });
     adForm.addEventListener('submit', function (ev) { ev.preventDefault(); adRun(); });
-    document.addEventListener('input', function (ev) { if (ev.target.id === 'ad-text') adLen(); });
-    adVis(); adLen();
+    document.addEventListener('input', function (ev) { if (ev.target.id === 'ad-text') { adLen(); adPrev(); } });
+    adVis(); adLen(); adPrev();
   }
   // flash-сообщение исчезает, параметр ok убираем из адреса
   var f = document.querySelector('.flash');

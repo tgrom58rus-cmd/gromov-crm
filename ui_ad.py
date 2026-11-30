@@ -30,7 +30,10 @@ def result_html(ad, error=''):
 <button type="button" class="btn sm" data-copy="{ad["price"]}">Копировать</button></div>{price_city}</div>
 <div class="ad-block"><div class="ad-h">3. Описание <span class="muted small" id="ad-len"></span></div>
 <textarea id="ad-text" rows="16">{e(ad["text"])}</textarea>
-<div class="row"><button type="button" class="btn primary" data-copy-from="ad-text">Копировать описание</button></div></div>
+<div class="row"><button type="button" class="btn primary" id="ad-copy-rich">Копировать с оформлением</button>
+<button type="button" class="btn" data-copy-from="ad-text">Копировать простым текстом</button></div>
+<details class="ad-prev-wrap" open><summary class="muted small">Как будет выглядеть с оформлением</summary><div class="ad-prev" id="ad-prev"></div></details>
+<p class="muted small">Если Авито не сохранит жирный шрифт и списки при вставке — вставьте простым текстом и выделите разделы кнопками «Ж» и «Список» в редакторе Авито.</p></div>
 <div class="ad-block"><div class="ad-h">4. Фото <span class="muted small">первое — обложка</span></div>
 <div class="ad-photos">{photos}</div>
 <a class="btn" href="/ad/photos.zip?{zip_q}">⬇ Скачать все {len(ad["photos"])} фото (ZIP)</a></div>'''

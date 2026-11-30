@@ -318,3 +318,6 @@ li.warn{margin-bottom:8px}
 .ad-presets .chip{text-decoration:none}
 @media (max-width:900px){.ad-photos{grid-template-columns:repeat(4,1fr)}.nav a{padding:6px 4px;font-size:10px}}
 .ad-go{margin-top:14px}#ad-result{scroll-margin-top:70px}
+.ad-prev-wrap{margin-top:10px}.ad-prev-wrap summary{cursor:pointer}
+.ad-prev{margin-top:8px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:12px 16px;font-size:14px;line-height:1.5;max-height:420px;overflow:auto}
+.ad-prev p{margin:0 0 8px}.ad-prev ul{margin:0 0 10px;padding-left:20px}
