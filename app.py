@@ -5,6 +5,7 @@ import hmac
 import logging
 import os
 import secrets
+import time
 from pathlib import Path
 
 from aiohttp import web
@@ -16,6 +17,7 @@ import ui_kp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 log = logging.getLogger('crm')
+_STATE = {}
 ROOT = Path(__file__).parent
 COOKIE = 'gl_crm'
 
@@ -368,7 +370,10 @@ async def settings_toggle(request):
 # ---------------------------------------------------------------- API для калькулятора и ботов
 async def api_lead(request):
     key = os.getenv('CRM_API_KEY', '')
-    if not key or not hmac.compare_digest(request.headers.get('X-CRM-Key', ''), key):
+    key = key.strip()
+    if not key or not hmac.compare_digest(request.headers.get('X-CRM-Key', '').strip(), key):
+        _STATE['lead_rejected'] = time.time()
+        log.warning('Lead rejected: %s', 'CRM_API_KEY not set' if not key else 'wrong X-CRM-Key')
         return web.json_response({'ok': False, 'error': 'forbidden'}, status=403)
     try:
         p = await request.json()
@@ -377,12 +382,19 @@ async def api_lead(request):
     if not isinstance(p, dict) or not (p.get('phone') or p.get('name')):
         return web.json_response({'ok': False, 'error': 'name or phone required'}, status=400)
     cid, is_new = db.ingest_lead(p)
+    db.meta_set('last_lead', str(time.time()))
     asyncio.create_task(tgbot.notify_lead(request.app, cid, is_new, p))
     return web.json_response({'ok': True, 'client_id': cid, 'new': is_new})
 
 
 async def health(request):
-    return web.json_response({'status': 'ok', 'telegram': request.app.get('bot_status', 'disabled')})
+    def ago(ts):
+        return int((time.time() - float(ts)) / 60) if ts else None
+    return web.json_response({'status': 'ok', 'telegram': request.app.get('bot_status', 'disabled'),
+                              'api_key_set': bool(os.getenv('CRM_API_KEY', '').strip()),
+                              'telegram_linked': len(db.tg_users()),
+                              'last_lead_min_ago': ago(db.meta_get('last_lead')),
+                              'last_rejected_min_ago': ago(_STATE.get('lead_rejected'))})
 
 
 async def static(request):
