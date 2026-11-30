@@ -310,6 +310,15 @@ document.addEventListener('change', function (e) {
   var tbody = document.querySelector('#items tbody'), totalEl = document.getElementById('total'), errEl = document.getElementById('kp-error');
   var init = JSON.parse(document.getElementById('kp-init').textContent || '{}');
   var rows = (init.items || []).map(function (r) { return {label: r[0], amount: r[1], on: true, custom: !!r[2]}; });
+  // сборка — 30 % от сруба (стены, венец, выносы, фронтоны, веранда — только включённые в КП), пока её не поменяли руками
+  var ASM_BASE = /^(Стены|Первый венец|Выносы|Рубленые фронтоны|Веранда)/;
+  function asmFix() {
+    var a = rows.filter(function (r) { return /^Сборка/.test(r.label) && !r.custom; })[0];
+    if (!a || a.own) return false;
+    var v = Math.round(rows.reduce(function (s, r) { return s + (r.on && ASM_BASE.test(r.label) ? (+r.amount || 0) : 0); }, 0) * 0.3);
+    if (a.amount === v) return false;
+    a.amount = v; a.calc = v; return true;
+  }
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
                 'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
@@ -352,8 +361,10 @@ document.addEventListener('change', function (e) {
     tbody.innerHTML = rows.map(function (r, i) {
       return '<tr class="' + (r.on ? '' : 'off') + '"><td><input type="checkbox" data-i="' + i + '" data-k="on"' + (r.on ? ' checked' : '') + ' title="Включить в КП"></td>' +
         '<td><input data-i="' + i + '" data-k="label" value="' + esc(r.label) + '" maxlength="90"></td>' +
-        '<td><input data-i="' + i + '" data-k="amount" value="' + r.amount + '" inputmode="numeric" class="num"></td>' +
-        '<td>' + (r.custom ? '<button type="button" class="x" data-del="' + i + '" title="Удалить">×</button>' : '') + '</td></tr>';
+        '<td><input data-i="' + i + '" data-k="amount" value="' + r.amount + '" inputmode="numeric" class="num' + (r.own ? ' own' : '') + '"' +
+        (r.own ? ' title="Своя сумма — пересчёт её не меняет. По формуле: ' + fmt(r.calc || 0) + '"' : '') + '></td>' +
+        '<td>' + (r.custom ? '<button type="button" class="x" data-del="' + i + '" title="Удалить">×</button>'
+          : r.own ? '<button type="button" class="x" data-undo="' + i + '" title="Вернуть по формуле: ' + fmt(r.calc || 0) + '">↺</button>' : '') + '</td></tr>';
     }).join('') || '<tr><td colspan="4" class="muted">Задайте размеры — позиции появятся здесь.</td></tr>';
     total();
   }
@@ -364,11 +375,21 @@ document.addEventListener('change', function (e) {
   tbody.addEventListener('input', function (e) {
     var i = e.target.dataset.i, k = e.target.dataset.k; if (i === undefined) return;
     if (k === 'on') { rows[i].on = e.target.checked; e.target.closest('tr').classList.toggle('off', !e.target.checked); }
-    else if (k === 'amount') { rows[i].amount = parseInt(e.target.value.replace(/[^\d-]/g, ''), 10) || 0; }
+    else if (k === 'amount') {
+      rows[i].amount = parseInt(e.target.value.replace(/[^\d-]/g, ''), 10) || 0;
+      if (!rows[i].custom) { rows[i].own = true; e.target.classList.add('own'); }
+    }
     else rows[i][k] = e.target.value;
+    if (k !== 'label' && asmFix()) {   // поменяли сруб — сборка пересчиталась; обновим только её поле
+      rows.forEach(function (r, j) { if (/^Сборка/.test(r.label)) { var el = tbody.querySelector('input[data-i="' + j + '"][data-k=amount]'); if (el && el !== e.target) el.value = r.amount; } });
+    }
     total();
   });
-  tbody.addEventListener('click', function (e) { var d = e.target.dataset.del; if (d !== undefined) { rows.splice(+d, 1); render(); } });
+  tbody.addEventListener('click', function (e) {
+    var d = e.target.dataset.del, u = e.target.dataset.undo;
+    if (d !== undefined) { rows.splice(+d, 1); asmFix(); render(); }
+    if (u !== undefined) { var r = rows[+u]; r.own = false; r.amount = r.calc || 0; asmFix(); render(); }
+  });
   document.getElementById('add-row').onclick = function () { rows.push({label: 'Дополнительно', amount: 0, on: true, custom: true}); render(); focusLast(); };
   document.getElementById('add-discount').onclick = function () { rows.push({label: 'Скидка', amount: -10000, on: true, custom: true}); render(); focusLast(); };
   document.getElementById('recalc').onclick = function () { calc(true); };
@@ -390,8 +411,15 @@ document.addEventListener('change', function (e) {
         errEl.hidden = true;
         model(d); roofRender(d.roof);
         if (modelOnly) return;
-        var custom = rows.filter(function (r) { return r.custom; });
-        rows = d.items.map(function (it) { return {label: it[0], amount: it[1], on: true, custom: false}; }).concat(custom);
+        // свои суммы и снятые галочки сохраняем; «Пересчитать по формулам» (force) — всё по расчёту
+        var custom = rows.filter(function (r) { return r.custom; }), old = {};
+        rows.forEach(function (r) { if (!r.custom) old[r.label] = r; });
+        rows = d.items.map(function (it) {
+          var o = old[it[0]], r = {label: it[0], amount: it[1], calc: it[1], on: true, custom: false};
+          if (o && !force) { r.on = o.on; if (o.own) { r.own = true; r.amount = o.amount; } }
+          return r;
+        }).concat(custom);
+        asmFix();
         render();
       }).catch(function () { errEl.textContent = 'Нет связи с сервером'; errEl.hidden = false; });
   }
@@ -436,6 +464,23 @@ document.addEventListener('change', function (e) {
   });
   vis();
   if (rows.length) { render(); calc(false, true); } else calc();
+  // открыли сохранённое КП: суммы, которые отличаются от расчёта, — свои (узнаем после первого расчёта)
+  if (rows.length) {
+    var first = true;
+    fetch('/kp/calc', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': csrf},
+      body: JSON.stringify(PARAMS.reduce(function (o, k) { o[k] = val(k); return o; }, {}))})
+      .then(function (r) { return r.json(); }).then(function (d) {
+        if (!d.ok || !first) return; first = false;
+        var m = {}; d.items.forEach(function (it) { m[it[0]] = it[1]; });
+        var asmV = Math.round(rows.reduce(function (s, r) { return s + (r.on && ASM_BASE.test(r.label) ? (+r.amount || 0) : 0); }, 0) * 0.3);
+        rows.forEach(function (r) {
+          if (r.custom || !(r.label in m)) return;
+          r.calc = m[r.label];
+          if (/^Сборка/.test(r.label) ? +r.amount !== asmV : +r.amount !== m[r.label]) r.own = true;
+        });
+        render();
+      }).catch(function () {});
+  }
 })();
 
 // карточка клиента: показать текущий этап в ленте этапов (на телефоне лента прокручивается)

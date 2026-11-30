@@ -369,3 +369,14 @@ li.warn{margin-bottom:8px}
 .ct table.ct-sum td.num{text-align:right;white-space:nowrap}
 .ct table.ct-sum td.muted{font-size:12.5px}
 .ct table.ct-sum tr:first-child td{border-top:1px solid #e6dccb}
+.ct .tbl thead th{font-size:12px;font-weight:600;color:#7a6c58;text-align:left;padding:4px 8px;border-bottom:1px solid #e6dccb}
+.ct .tbl thead th.num{text-align:right}
+.ct .tbl tr.off td{opacity:.45}
+.ct .adv-cb{display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;cursor:pointer}
+.ct .ct-asm-h{margin-top:2px}
+.ct .dl-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:-4px}
+.ct .dl-date{position:relative;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.ct .dl-date input[type=date]{border:1px solid var(--line);border-radius:8px;padding:1px 4px;font:inherit;font-size:12px;width:auto;min-height:0;background:#fff}
+#items input.own{background:#fbf3e3;border-color:#d9b27a;font-weight:600}
+.ct .dl-chips label.dl-date{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:6px;margin:0;padding:3px 10px}
+.ct .dl-chips label.dl-date input[type=date]{margin:0;height:auto}

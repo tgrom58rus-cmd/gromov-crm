@@ -30,9 +30,25 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
     """v — значения полей (уже с подстановкой из карточки/прошлого договора)."""
     base_items = [[l, int(a)] for l, a in items]
     srub = K.srub_cost(items)
-    items_html = ''.join(f'<tr><td>{e(l)}<input type="hidden" name="item_label" value="{e(l)}"></td>'
-                         f'<td class="num"><input name="item_amount" value="{int(a)}" inputmode="numeric" class="num ct-item"></td></tr>'
-                         for l, a in items)
+    adv_sel = v.get('adv_items')
+    if adv_sel is None:
+        adv_sel = [l for l, _ in items if str(l).startswith(K.ADV_PREFIX)]
+    adv_sel = set(adv_sel)
+
+    def item_row(l, a):
+        lab = f'<input type="hidden" name="item_label" value="{e(l)}">'
+        if str(l).startswith(('Доставка', 'Самовывоз')):   # доставка — полем ниже (одно место для суммы)
+            return f'<tr hidden><td>{lab}<input type="hidden" name="item_amount" value="{int(a)}" class="ct-item ct-dl"></td></tr>'
+        asm = str(l).startswith('Сборка')
+        cls = 'num ct-item' + (' ct-asm' if asm else '')
+        adv = ('<td class="muted small">после работ</td>' if asm else
+               f'<td><label class="adv-cb" title="Считать аванс 30 % от этой позиции"><input type="checkbox" name="adv_item" '
+               f'value="{e(l)}"{" checked" if l in adv_sel else ""}> в аванс</label></td>')
+        hint = '<div class="muted small ct-asm-h"></div>' if asm else ''
+        return (f'<tr class="{"ct-asm-row" if asm else ""}"><td>{e(l)}{lab}{hint}</td>'
+                f'<td class="num"><input name="item_amount" value="{int(a)}" inputmode="numeric" class="{cls}"></td>{adv}</tr>')
+    items_html = ('<thead><tr><th>Позиция</th><th class="num">Сумма, ₽</th><th>Аванс 30 %</th></tr></thead>'
+                  + ''.join(item_row(l, a) for l, a in items))
     rc = v.get('rc') or {}
     geo = v.get('_geo') or {}
     def rcv(k, d=''):
@@ -85,7 +101,9 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("extra", "Дополнительно к параметрам сруба", v.get("extra"), req=False, ph="например: первый венец дубовый")}
 </div>
 <div class="tf-l">Доставка</div><div class="seg">{seg}</div>
-<div class="fields">{_inp("delivery_cost", "Стоимость доставки, ₽", v.get("delivery_cost"), req=False, extra=' inputmode="numeric"')}
+<div class="fields">{_inp("delivery_km", "Расстояние от Никольска, км", v.get("delivery_km"), req=False, ph="км — сумма посчитается", extra=' inputmode="numeric" id="ct-km"')}
+{_inp("delivery_cost", "Стоимость доставки, ₽", v.get("delivery_cost"), req=False, extra=' inputmode="numeric" id="ct-dcost"')}
+<div class="full muted small" id="ct-dhint"></div>
 <label class="check-row"><input type="checkbox" name="assembly" value="1"{" checked" if str(v.get("assembly")) in ("1", "on") else ""}> Сборка на участке заказчика</label>
 {_inp("obj_addr", "Адрес объекта (доставка / сборка)", v.get("obj_addr"), cls="full")}</div>
 </div></section>
@@ -105,9 +123,9 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("roof_price", "Стоимость кровельных работ, ₽", v.get("roof_price"), req=False, extra=' inputmode="numeric" id="ct-roof-price"')}
 <div class="muted small" id="ct-roof-hint"></div>
 {_inp("roof_type", "Тип и форма крыши", v.get("roof_type") or "двускатная", req=False, ph="двускатная")}
-{_inp("roof_frame", "Стропильная система и обрешётка", v.get("roof_frame"), req=False, ph="стропила 50×150 мм с шагом до 0,6 м, обрешётка 25×100 мм", cls="full")}
 {_inp("roof_more", "Что ещё входит", v.get("roof_more"), req=False, ph="например: подшивка карнизов", cls="full")}
-{_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline"), req=False, ph="в течение 20 рабочих дней после сборки")}
+{_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline"), req=False, ph="дата или «в течение 20 рабочих дней после сборки»", cls="full", extra=' id="ct-rdl"')}
+<div class="full chips dl-chips" data-for="ct-rdl"><button type="button" class="chip" data-txt="в течение 10 рабочих дней после сборки">10 раб. дней после сборки</button><button type="button" class="chip" data-txt="в течение 20 рабочих дней после сборки">20 раб. дней после сборки</button><button type="button" class="chip" data-txt="в течение 30 рабочих дней после сборки">30 раб. дней после сборки</button><label class="chip dl-date">📅 до даты <input type="date" data-for="ct-rdl"></label></div>
 </div><div class="tf-l">Пиломатериалы для крыши</div><div class="seg">{rseg}</div></div>
 </div></section>
 </div><div>
@@ -131,16 +149,17 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("advance", "Аванс, ₽", v.get("advance"), extra=' inputmode="numeric" id="ct-adv"')}
 <input type="hidden" name="srub_cost" value="{srub}">
 <div class="full" id="ct-calc"></div>
-{_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026")}
+{_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026", extra=' id="ct-dl"')}
 {_inp("shipment", "Отгрузка / доставка", v.get("shipment"), ph="ориентировочно в мае 2027 г.")}
 {_inp("number", "Номер договора", v.get("number"))}
-{_inp("date", "Дата договора", v.get("date"), ph="дд.мм.гггг")}
+{_inp("date", "Дата договора", v.get("date"), ph="дд.мм.гггг", extra=' id="ct-date"')}
+<div class="full chips dl-chips" data-for="ct-dl"><span class="muted small">Изготовление:</span><button type="button" class="chip" data-days="30">+30 дней</button><button type="button" class="chip" data-days="45">+45 дней</button><button type="button" class="chip" data-days="60">+60 дней</button><button type="button" class="chip" data-days="90">+90 дней</button><label class="chip dl-date">📅 дата <input type="date" data-for="ct-dl"></label></div>
 </div></div></section>
 
 <section class="panel"><div class="pb">{stage_cb}
 <div class="row"><button class="btn primary big">📝 Сформировать договор</button>
 <button class="btn" formnovalidate name="blanks" value="1" title="Пустые поля останутся линиями — заполните от руки">С пропусками</button></div>
-<p class="muted small">Аванс по умолчанию — 30 % от стоимости сруба (без доставки, сборки, кровельных работ и доп. работ), округление до 1 000 ₽ вверх. Сборка и кровельные работы оплачиваются после выполнения, по акту. Любую сумму можно поменять вручную.</p>
+<p class="muted small">Аванс по умолчанию — 30 % от стен, веранды и выносов (галочки «в аванс» в таблице), округление до 1 000 ₽ вверх. Сборка — 30 % от сруба, пересчитывается сама, пока сумму не поменяли руками. Сборка и кровельные работы оплачиваются после выполнения, по акту. Любую сумму можно поменять вручную.</p>
 </div></section>
 </div></div></form>
 <template id="ex-tpl">{_extra_row({"kind": "__K__"})}</template>
@@ -151,49 +170,78 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 JS = r'''
 (function(){
   var f=document.getElementById('ct-form'); if(!f) return;
-  var base=JSON.parse(document.getElementById('ct-base').textContent);
-  var price=document.getElementById('ct-price'), adv=document.getElementById('ct-adv'), info=document.getElementById('ct-calc');
-  var rows=document.getElementById('ex-rows'), tpl=document.getElementById('ex-tpl').innerHTML;
-  var rp=document.getElementById('ct-roof-price'), rhint=document.getElementById('ct-roof-hint'), R=null;
+  var $=function(id){return document.getElementById(id);};
+  var price=$('ct-price'), adv=$('ct-adv'), info=$('ct-calc');
+  var rows=$('ex-rows'), tpl=$('ex-tpl').innerHTML;
+  var rp=$('ct-roof-price'), rhint=$('ct-roof-hint'), R=null;
+  var km=$('ct-km'), dcost=$('ct-dcost'), dhint=$('ct-dhint');
+  var asmEl=f.querySelector('.ct-asm'), asmH=f.querySelector('.ct-asm-h');
   function n(v){v=String(v||'').replace(/[^0-9,.-]/g,'').replace(',','.');return Math.round(parseFloat(v)||0);}
-  function fmt(x){return String(x).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' ₽';}
+  function fmt(x){x=Math.round(x);return (x<0?'− ':'')+String(Math.abs(x)).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' ₽';}
   function fnum(x,d){return Number(x).toLocaleString('ru-RU',{minimumFractionDigits:d||0,maximumFractionDigits:d||0});}
   function mode(){var r=f.querySelector('[name=delivery_mode]:checked');return r?r.value:'own';}
-  // позиции КП — суммы можно менять прямо в таблице
-  function items(){return [].map.call(f.querySelectorAll('.ct-item'),function(i){return [i.closest('tr').querySelector('[name=item_label]').value,n(i.value)];});}
-  var NOT_SRUB=/^(Доставка|Самовывоз|Сборка)/;
-  function srub(){return items().reduce(function(s,i){return s+(NOT_SRUB.test(i[0])?0:i[1]);},0);}
-  function advAuto(){return Math.ceil(srub()*0.3/1000)*1000;}
+  function lab(i){return i.closest('tr').querySelector('[name=item_label]').value;}
+  // позиции КП (суммы можно менять в таблице)
+  function items(){return [].map.call(f.querySelectorAll('.ct-item'),function(i){return [lab(i),n(i.value),i];});}
+  var DL=/^(Доставка|Самовывоз)/, ASM=/^Сборка/, ASM_BASE=/^(Стены|Первый венец|Выносы|Рубленые фронтоны|Веранда)/;
+  function asmAuto(){return Math.round(items().reduce(function(s,i){return s+(ASM_BASE.test(i[0])?i[1]:0);},0)*0.3);}
+  function advSel(){var o={};f.querySelectorAll('[name=adv_item]:checked').forEach(function(c){o[c.value]=1;});return o;}
+  function advItems(){var o=advSel();return items().filter(function(i){return o[i[0]];});}
+  function advBase(){return advItems().reduce(function(s,i){return s+i[1];},0);}
+  function advAuto(){return Math.ceil(advBase()*0.3/1000)*1000;}
+  function dAuto(){var k=parseFloat(String(km.value||'').replace(',','.'));if(!(k>0)) return null;return k<=200?25000:Math.ceil(k*150/1000)*1000;}
+  function srub(){return items().reduce(function(s,i){return s+((DL.test(i[0])||ASM.test(i[0]))?0:i[1]);},0);}
+  function later(){
+    var l=0; if(f.assembly.checked) items().forEach(function(i){ if(ASM.test(i[0])) l+=i[1]; });
+    if(f.roof.checked) l+=n(rp.value); return l;
+  }
   function total(){
-    var s=0; items().forEach(function(i){ if(!/^(Доставка|Самовывоз)/.test(i[0])) s+=i[1]; });
-    if(mode()==='own') s+=n(f.delivery_cost.value);
+    var s=0; items().forEach(function(i){ if(DL.test(i[0])) return; if(ASM.test(i[0])&&!f.assembly.checked) return; s+=i[1]; });
+    if(mode()==='own') s+=n(dcost.value);
     if(f.roof.checked) s+=n(rp.value);
     rows.querySelectorAll('[name=extra_price]').forEach(function(i){s+=n(i.value);});
     return s;
   }
+  function setH(el,h){ if(el && el._h!==h){ el._h=h; el.innerHTML=h; } }   // не перерисовываем без нужды — иначе клик по «вернуть» теряется
+  function rst(k,t){return ' · <a href="#" data-reset="'+k+'">'+t+'</a>';}
   function upd(){
-    var t=total(), aa=advAuto();
+    // сборка — 30 % от сруба, пока сумму не поменяли руками
+    if(asmEl){
+      var aa0=asmAuto(); if(!asmEl.dataset.manual) asmEl.value=aa0;
+      var on=f.assembly.checked; asmEl.closest('tr').classList.toggle('off',!on);
+      setH(asmH,!on?'не входит в договор — снята галочка «Сборка»':(n(asmEl.value)!==aa0?'своя · 30 % от сруба = '+fmt(aa0)+rst('asm','вернуть'):'30 % от сруба — считается сама'));
+    }
+    // доставка — по километрам, пока сумму не поменяли руками
+    var da=dAuto(), m=mode();
+    if(m==='own'&&da!==null&&!dcost.dataset.manual) dcost.value=da;
+    setH(dhint,m==='carrier'?'Перевозчику клиент платит сам — в цену договора не входит (сумма в договоре — ориентировочно).'
+      :m==='pickup'?'Самовывоз — доставки в цене нет.'
+      :da===null?'Укажите километры — сумма посчитается: до 200 км — 25 000 ₽, дальше 150 ₽/км.'
+      :(n(dcost.value)!==da?'своя сумма · по км было бы '+fmt(da)+rst('dl','вернуть'):'по км: до 200 км — 25 000 ₽, дальше 150 ₽/км'));
+    f.querySelectorAll('.ct-dl').forEach(function(h){h.value=m==='own'?n(dcost.value):0;});
     f.srub_cost.value=srub();
+    var t=total(), aa=advAuto();
     if(!price.dataset.manual) price.value=t||'';
     if(!adv.dataset.manual) adv.value=aa||'';
-    var later=0; if(f.assembly.checked) items().forEach(function(i){ if(/^Сборка/.test(i[0])) later+=i[1]; });
-    if(f.roof.checked) later+=n(rp.value);
-    var P=n(price.value), A=n(adv.value), rawBefore=P-A-later, before=Math.max(0,rawBefore), diff=P-t;
-    var ownP=P!==t, ownA=A!==aa;
+    var L=later(), P=n(price.value), A=n(adv.value), rawBefore=P-A-L, before=Math.max(0,rawBefore), diff=P-t;
+    var names=advItems().map(function(i){return i[0].toLowerCase();}).join(', ')||'—';
     function row(k,v,note){return '<tr><td>'+k+'</td><td class="num"><b>'+v+'</b></td><td class="muted">'+(note||'')+'</td></tr>';}
     var h='<div class="ct-sum-h">В договор пойдёт:</div><table class="ct-sum">'
-      +row('Цена договора',fmt(P),ownP?'своя · по расчёту '+fmt(t)+' · <a href="#" id="ct-reset">вернуть расчёт</a>':'по расчёту')
-      +row('Аванс (п. 2.2)',fmt(A),ownA?'свой · 30 % от сруба было бы '+fmt(aa)+' · <a href="#" id="ct-areset">вернуть 30 %</a>':'30 % от сруба ('+fmt(srub())+')')
-      +row('Остаток после получения сруба (п. 2.3)',fmt(before),'цена − аванс'+(later?' − оплата после работ':''))
-      +(later?row('После выполнения работ (п. 2.4)',fmt(later),'сборка, кровельные работы — по актам'):'')
+      +row('Цена договора',fmt(P),P!==t?'своя · по расчёту '+fmt(t)+rst('price','вернуть расчёт'):'по расчёту — сумма всех позиций')
+      +row('Аванс (п. 2.2)',fmt(A),A!==aa?'свой · 30 % было бы '+fmt(aa)+rst('adv','вернуть 30 %'):'30 % от: '+names+' ('+fmt(advBase())+')')
+      +row('Остаток после получения сруба (п. 2.3)',fmt(before),'цена − аванс'+(L?' − оплата после работ':''))
+      +(L?row('После выполнения работ (п. 2.4)',fmt(L),[f.assembly.checked&&asmEl?'сборка':'',f.roof.checked?'кровельные работы':''].filter(Boolean).join(', ')+' — по актам'):'')
       +'</table>';
+    if(!advItems().length&&!adv.dataset.manual) h+='<p class="warn">Не выбрано ни одной позиции «в аванс» — отметьте галочки в таблице или впишите аванс сами.</p>';
     if(diff<0) h+='<p class="warn">Цена меньше суммы позиций на '+fmt(-diff)+' — в п. 2.1 будет строка «Скидка — '+fmt(-diff)+'».</p>';
     if(diff>0) h+='<p class="warn">Цена больше суммы позиций на '+fmt(diff)+' — в п. 2.1 будет строка «Прочие работы и материалы по соглашению Сторон». Лучше добавьте нужную строку в «Доп. работы».</p>';
-    if(rawBefore<0) h+='<p class="warn">Аванс больше, чем остаётся оплатить до работ ('+fmt(Math.max(0,P-later))+'). Уменьшите аванс или проверьте цену.</p>';
-    info.innerHTML=h;
-    var r=document.getElementById('ct-reset'); if(r) r.onclick=function(ev){ev.preventDefault();delete price.dataset.manual;upd();};
-    var a=document.getElementById('ct-areset'); if(a) a.onclick=function(ev){ev.preventDefault();delete adv.dataset.manual;upd();};
+    if(rawBefore<0) h+='<p class="warn">Аванс больше, чем остаётся оплатить до работ ('+fmt(Math.max(0,P-L))+'). Уменьшите аванс или проверьте цену.</p>';
+    setH(info,h);
   }
+  f.addEventListener('click',function(ev){
+    var a=ev.target.closest('[data-reset]'); if(!a) return; ev.preventDefault();
+    var k=a.dataset.reset, el={price:price,adv:adv,asm:asmEl,dl:dcost}[k]; if(el) delete el.dataset.manual; upd();
+  });
   // кровельные работы и пиломатериалы — расчёт на сервере (та же методика, что в КП)
   var rt=null, seq=0;
   function rcalc(){
@@ -201,11 +249,11 @@ JS = r'''
     var my=++seq;
     fetch('/roofcalc?'+q.toString(),{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
       if(my!==seq) return;
-      var rr=document.getElementById('ct-roof-r'), rl=document.getElementById('ct-lum-r');
+      var rr=$('ct-roof-r'), rl=$('ct-lum-r');
       if(!d.ok){ R=null; rr.textContent=rl.textContent=d.error||'Нет размеров сруба — откройте «Свои значения» и укажите длину и ширину.'; return; }
       R=d.roof;
-      document.getElementById('ct-roof-sum').textContent=fmt(R.roof_cost);
-      document.getElementById('ct-lum-sum').textContent=fmt(R.lumber_cost);
+      $('ct-roof-sum').textContent=fmt(R.roof_cost);
+      $('ct-lum-sum').textContent=fmt(R.lumber_cost);
       rr.innerHTML=(R.area_own?'Площадь крыши (своя): <b>'+fnum(R.area,2)+' м²</b>'
         :'Площадь крыши = 2 ската × '+fnum(R.slope,2)+' м × '+fnum(R.length,2)+' м = <b>'+fnum(R.area,2)+' м²</b><br><span>конёк '+fnum(R.ridge,2)+' м, свес '+fnum(R.over,2)+' м</span>')
         +'<br>'+fnum(R.area,2)+' м² × '+fnum(R.rate)+' ₽ = <b>'+fmt(R.roof_cost)+'</b>';
@@ -219,34 +267,57 @@ JS = r'''
   }
   function hint(){
     if(!R||!rhint) return;
-    rhint.innerHTML=n(rp.value)!==R.roof_cost?'По расчёту '+fmt(R.roof_cost)+' · <a href="#" id="ct-roof-reset">подставить</a>':'';
-    var x=document.getElementById('ct-roof-reset'); if(x) x.onclick=function(ev){ev.preventDefault();delete rp.dataset.manual;rp.value=R.roof_cost;hint();upd();};
+    setH(rhint,n(rp.value)!==R.roof_cost?'своя сумма · по расчёту '+fmt(R.roof_cost)+' · <a href="#" id="ct-roof-reset">подставить</a>':'по расчёту: площадь × ставка');
+    var x=$('ct-roof-reset'); if(x) x.onclick=function(ev){ev.preventDefault();delete rp.dataset.manual;rp.value=R.roof_cost;hint();upd();};
   }
-  rp.addEventListener('input',function(){rp.dataset.manual=1;hint();});
-  if(rp.value) rp.dataset.manual=1;
-  document.getElementById('ct-lum-add').addEventListener('click',function(){
+  $('ct-lum-add').addEventListener('click',function(){
     if(!R) return;
     var row=[].filter.call(rows.querySelectorAll('.ex-row'),function(r){return r.querySelector('[name=extra_kind]').value==='lumber';})[0];
     if(!row){ var d=document.createElement('div'); d.innerHTML=tpl.replace('__K__','lumber'); row=d.firstElementChild; row.querySelector('[name=extra_name]').value='Пиломатериалы'; rows.appendChild(row); }
     row.dataset.auto='1'; row.querySelector('[name=extra_price]').value=R.lumber_cost; row.querySelector('[name=extra_desc]').value=R.lumber_desc; upd();
   });
   rows.addEventListener('input',function(ev){ var r=ev.target.closest('.ex-row'); if(r&&(ev.target.name==='extra_price'||ev.target.name==='extra_desc')) delete r.dataset.auto; });
-  price.addEventListener('input',function(){price.dataset.manual=1;upd();});
-  adv.addEventListener('input',function(){adv.dataset.manual=1;upd();});
+  // любое своё значение запоминается и больше не перезаписывается расчётом (до «вернуть»)
   f.addEventListener('input',function(ev){
-    if(ev.target.name&&ev.target.name.indexOf('rc_')===0){ clearTimeout(rt); rt=setTimeout(rcalc,350); return; }
-    if(ev.target!==price&&ev.target!==adv) upd();
+    var t=ev.target;
+    if(t.name&&t.name.indexOf('rc_')===0){ clearTimeout(rt); rt=setTimeout(rcalc,350); return; }
+    if(t===price||t===adv||t===dcost||t===asmEl) t.dataset.manual=1;
+    if(t===rp){ rp.dataset.manual=1; hint(); }
+    if(t===km) delete dcost.dataset.manual;
+    if(t.type==='date') return;
+    upd();
   });
   f.addEventListener('change',function(ev){ if(ev.target.classList.contains('lp')){ clearTimeout(rt); rt=setTimeout(rcalc,50); } upd(); });
-  document.getElementById('ct-roof').addEventListener('change',function(){document.getElementById('roof-box').hidden=!this.checked;upd();});
+  $('ct-roof').addEventListener('change',function(){$('roof-box').hidden=!this.checked;upd();});
   document.querySelectorAll('[data-add]').forEach(function(b){b.addEventListener('click',function(){
-    if(b.dataset.add==='lumber'&&R){ document.getElementById('ct-lum-add').click(); return; }
+    if(b.dataset.add==='lumber'&&R){ $('ct-lum-add').click(); return; }
     var d=document.createElement('div'); d.innerHTML=tpl.replace('__K__',b.dataset.add);
     var row=d.firstElementChild; row.querySelector('[name=extra_name]').value=b.dataset.name;
     if(b.dataset.ph) row.querySelector('[name=extra_desc]').placeholder=b.dataset.ph;
-    rows.appendChild(row); (b.dataset.name?row.querySelector('[name=extra_desc]'):row.querySelector('[name=extra_name]')).focus(); upd();
+    rows.appendChild(row); (b.dataset.name?row.querySelector('[name=extra_price]'):row.querySelector('[name=extra_name]')).focus(); upd();
   });});
   rows.addEventListener('click',function(ev){var x=ev.target.closest('.ex-del'); if(x){x.parentNode.remove();upd();}});
+  // сроки: кнопки «+30 дней» (от даты договора), готовые формулировки и выбор даты
+  function pd(s){var m=String(s||'').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);return m?new Date(+m[3],+m[2]-1,+m[1]):new Date();}
+  function ds(d){return ('0'+d.getDate()).slice(-2)+'.'+('0'+(d.getMonth()+1)).slice(-2)+'.'+d.getFullYear();}
+  document.querySelectorAll('.dl-chips').forEach(function(box){
+    var tgt=$(box.dataset.for);
+    box.addEventListener('click',function(ev){
+      var b=ev.target.closest('button'); if(!b) return;
+      if(b.dataset.days){ var d=pd($('ct-date').value); d.setDate(d.getDate()+(+b.dataset.days)); tgt.value=ds(d); }
+      else if(b.dataset.txt) tgt.value=b.dataset.txt;
+      tgt.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    box.querySelectorAll('input[type=date]').forEach(function(di){di.addEventListener('change',function(){
+      if(!di.value) return; var p=di.value.split('-'), v=p[2]+'.'+p[1]+'.'+p[0];
+      tgt.value=(tgt.id==='ct-rdl'?'до ':'')+v; tgt.dispatchEvent(new Event('input',{bubbles:true}));
+    });});
+  });
+  // что уже отличается от расчёта при открытии — считаем своим значением
+  if(rp.value) rp.dataset.manual=1;
+  if(asmEl && n(asmEl.value)!==asmAuto()) asmEl.dataset.manual=1;
+  if(dcost.value && dAuto()!==null && n(dcost.value)!==dAuto()) dcost.dataset.manual=1;
+  if(!km.value && dcost.value) dcost.dataset.manual=1;
   if(price.value && n(price.value)!==total()) price.dataset.manual=1;
   if(adv.value && n(adv.value)!==advAuto()) adv.dataset.manual=1;
   upd(); rcalc();

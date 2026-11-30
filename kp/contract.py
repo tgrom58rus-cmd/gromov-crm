@@ -57,7 +57,6 @@ FIELDS = [
     ('assembly', 'Сборка на участке заказчика', False),  # '1' / ''
     ('roof', 'Кровля входит в договор', False),         # '1' / ''
     ('roof_type', 'Крыша: тип и форма', False),
-    ('roof_frame', 'Стропильная система', False),
     ('roof_more', 'Кровля: что ещё входит', False),
     ('roof_materials', 'Пиломатериалы для крыши', False),  # executor | customer
     ('roof_price', 'Стоимость кровельных работ, ₽', False),
@@ -136,6 +135,24 @@ def srub_cost(items):
     return sum(int(a) for l, a in (items or []) if not str(l).startswith(NOT_SRUB))
 
 
+# Аванс — 30 % от стен, веранды и выносов (по умолчанию; в форме договора набор позиций можно поменять)
+ADV_PREFIX = ('Стены', 'Веранда', 'Выносы')
+# Сборка — 30 % от всего сруба (как в калькуляторе): стены, венец, выносы, фронтоны, веранда
+ASM_PREFIX = ('Стены', 'Первый венец', 'Выносы', 'Рубленые фронтоны', 'Веранда')
+
+
+def advance_base(items, labels=None):
+    """База аванса: сумма выбранных позиций (labels) или стен + веранды + выносов."""
+    if labels is not None:
+        want = set(str(x) for x in labels)
+        return sum(int(a) for l, a in (items or []) if str(l) in want)
+    return sum(int(a) for l, a in (items or []) if str(l).startswith(ADV_PREFIX))
+
+
+def assembly_auto(items):
+    return int(round(sum(int(a) for l, a in (items or []) if str(l).startswith(ASM_PREFIX)) * 0.3))
+
+
 def advance_for(srub):
     """30 % от стоимости сруба, округление до 1 000 ₽ вверх."""
     return -(-int(srub) * 30 // 100 // 1000) * 1000 if srub else 0
@@ -209,8 +226,7 @@ def _roof_area_line(d):
 
 
 def roof_line(data):
-    rows = [('тип', data.get('roof_type')), ('стропильная система и обрешётка', data.get('roof_frame')),
-            ('также входит', data.get('roof_more'))]
+    rows = [('тип', data.get('roof_type')), ('также входит', data.get('roof_more'))]
     return '; '.join(f'{k} — {str(v).strip()}' for k, v in rows if str(v or '').strip())
 
 
@@ -259,8 +275,7 @@ def clauses(d):
     s2 = ([f"Цена Договора — {money(d['price'])}, в том числе:", '\x00PRICE',
            '\x00CЦена твёрдая и меняется только по соглашению Сторон.'] if d['price_rows'] else
           [f"Цена Договора — {money(d['price'])}. Цена твёрдая и меняется только по соглашению Сторон."]) + [
-          f"Аванс — {money(d['advance'])}" + (' (30 % стоимости Сруба)' if d['srub_cost'] and
-                                              d['advance'] == advance_for(d['srub_cost']) else '') +
+          f"Аванс — {money(d['advance'])}" +
           ' — в течение 3 банковских дней с даты подписания Договора; аванс идёт на закупку леса под заказ.',
           f"Остаток{' (кроме сумм по п. 2.4)' if later else ''} в размере {money(d['before'])} Заказчик оплачивает после получения Сруба: в день " +
           ('его разгрузки на объекте' if dm == 'own' else 'погрузки Сруба в транспорт ' +
@@ -721,18 +736,18 @@ def _signs(doc, d):
 
 # Доп. работы/услуги: вид → (название по умолчанию, описание-подсказка, пункт договора или '')
 EXTRA_KINDS = {
-    'crane': ('Кран / манипулятор', 'разгрузка и подача брёвен при сборке',
+    'crane': ('Кран / манипулятор', 'необязательно',
               'Для крана (манипулятора) Заказчик обеспечивает подъезд, ровную площадку и отсутствие над ней проводов '
               'и других помех; простой и повторный выезд по причинам, зависящим от Заказчика, оплачивает Заказчик.'),
-    'lumber': ('Пиломатериалы', 'доска, брус — объём и сечения',
+    'lumber': ('Пиломатериалы', 'необязательно',
                'Пиломатериалы поставляются естественной влажности, если не указано иное; сучки, трещины усушки, изменение '
                'цвета и небольшое коробление при высыхании не являются недостатками.'),
-    'insul': ('Межвенцовый утеплитель (лён / джут)', 'укладка между венцами при сборке',
+    'insul': ('Межвенцовый утеплитель (лён / джут)', 'необязательно',
               'Межвенцовый утеплитель укладывается при сборке; он не исключает щелей после усадки и не заменяет конопатку.'),
-    'caulk': ('Конопатка', 'материал и объём',
+    'caulk': ('Конопатка', 'необязательно',
               'Повторная конопатка после усадки в цену не входит, если не указана в п. 1.3.'),
-    'treat': ('Защитная обработка', 'антисептик, торцы — состав',
-              'Защитная обработка выполняется составами по п. 1.3 (если не указаны — на выбор Исполнителя); она снижает, '
+    'treat': ('Защитная обработка', 'необязательно',
+              'Защитная обработка выполняется составами на выбор Исполнителя; она снижает, '
               'но не исключает биопоражение, трещины и изменение цвета; повторная обработка — за Заказчиком.'),
     'other': ('', '', ''),
 }
@@ -787,8 +802,8 @@ def exclusions(d):
 
 def roof_rows(data):
     mats = 'Исполнителя (входят в цену)' if data.get('roof_materials') != 'customer' else 'Заказчика'
-    rows = [('Тип и форма крыши', data.get('roof_type')), ('Стропильная система и обрешётка', data.get('roof_frame')),
-            ('Также входит', data.get('roof_more')), ('Пиломатериалы для крыши', mats)]
+    rows = [('Тип и форма крыши', data.get('roof_type')), ('Также входит', data.get('roof_more')),
+            ('Пиломатериалы для крыши', mats)]
     return [(k, str(v).strip()) for k, v in rows if str(v or '').strip()]
 
 
@@ -803,6 +818,17 @@ def all_items(data, items):
         out.append(('Кровельные работы (стропильная система и обрешётка)', rp))
     out += [(x['name'], x['price']) for x in extras_of(data)]
     return out
+
+
+def _deadline_text(v):
+    """«15.06.2027» / «2027-06-15» → «до 15.06.2027»; текст («в течение 20 рабочих дней…») — как есть."""
+    v = str(v or '').strip()
+    m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', v)
+    if m:
+        v = f'{m.group(3)}.{m.group(2)}.{m.group(1)}'
+    if re.fullmatch(r'\d{1,2}\.\d{1,2}\.\d{2,4}', v):
+        return 'до ' + v
+    return v
 
 
 def prepare(data, items=None):
@@ -824,7 +850,7 @@ def prepare(data, items=None):
     d['roof'] = str(data.get('roof') or '') in ('1', 'on', 'true', 'yes')
     d['roof_materials'] = 'customer' if d['roof_materials'] == 'customer' else 'executor'
     d['roof_price'] = num('roof_price')
-    d['roof_deadline'] = d['roof_deadline'] or '________________'
+    d['roof_deadline'] = _deadline_text(d['roof_deadline']) or '________________'
     d['extras'] = extras_of(data)
     d['raw'] = data
     d['assembly_cost'] = sum(int(x) for l, x in (items or []) if str(l).startswith('Сборка')) if d['assembly'] else 0
@@ -834,6 +860,8 @@ def prepare(data, items=None):
         if not amount:
             continue
         if label.startswith('Доставка') and d['delivery_mode'] != 'own':
+            continue
+        if label.startswith('Сборка') and not d['assembly']:
             continue
         rows.append((str(label), int(amount)))
     # цена введена вручную и не равна сумме позиций — разница отдельной строкой, чтобы п. 2.1 сходился

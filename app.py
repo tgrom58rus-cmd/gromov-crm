@@ -585,14 +585,14 @@ async def contract_new(request):
         v['delivery_cost'] = str(dl or '')
         v['assembly'] = '1' if any(l.startswith('Сборка') and a for l, a in items) else ''
         v['price'] = str(sum(a for _, a in items) + pl['_roof'] + pl['_lumber'])
-        v['advance'] = str(K.advance_for(K.srub_cost(items)))
+        v['adv_items'] = [l for l, a in items if str(l).startswith(K.ADV_PREFIX)]
+        v['advance'] = str(K.advance_for(K.advance_base(items)))
         v['number'] = db.next_contract_number()
         v['date'] = datetime.now().strftime('%d.%m.%Y')
         v['deadline'] = (datetime.now() + timedelta(days=30)).strftime('%d.%m.%Y')
         v['extras'] = []
         if pl['_roof']:
-            v.update(roof='1', roof_price=str(pl['_roof']), roof_type='двускатная',
-                     roof_frame='стропила 50×150 мм с шагом до 0,6 м, обрешётка 25×100 мм с шагом до 0,35 м')
+            v.update(roof='1', roof_price=str(pl['_roof']), roof_type='двускатная')
         if pl['_lumber']:
             from kp import roofcalc
             rc = roofcalc.from_params(pl.get('params') or {})
@@ -604,6 +604,8 @@ async def contract_new(request):
         v['_geo'] = {'L': r.get('L'), 'W': r.get('W'), 'floors': r.get('floors', 1), 'ridge': r.get('ridge') or 0}
     if not ct:   # свои значения крыши и пиломатериалов из КП
         pp = (pl or {}).get('params') or {}
+        if r and (r.get('delivery') or {}).get('distance'):
+            v['delivery_km'] = str(int(r['delivery']['distance']))
         v['rc'] = {k: str(pp.get(k) or '') for k in RC_KEYS if k not in ('L', 'W', 'floors', 'ridge')}
     if q is None:
         q = {'id': ct['quote_id'] if ct else '', 'number': ''}
@@ -643,6 +645,12 @@ async def contract_make(request):
     for k in ('price', 'advance', 'delivery_cost', 'roof_price', 'srub_cost'):
         data[k] = str(to_int(d.get(k)))
     data['srub_cost'] = str(K.srub_cost(items or []))
+    labels_set = {str(l) for l, _ in (items or [])}
+    data['adv_items'] = [x for x in d.getall('adv_item', []) if x in labels_set]
+    data['adv_base'] = str(K.advance_base(items or [], data['adv_items']))
+    data['delivery_km'] = str(to_int(d.get('delivery_km')) or '')
+    if not to_int(data['advance']):
+        data['advance'] = str(K.advance_for(int(data['adv_base'])))
     # площадь крыши и ставка — в текст договора (п. 5.1), если цена кровельных работ = площадь × ставка
     data['roof_area'] = data['roof_rate'] = ''
     if data['roof']:
