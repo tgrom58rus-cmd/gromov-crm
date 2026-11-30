@@ -62,20 +62,25 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
         adv_sel = [l for l, _ in items if str(l).startswith(K.ADV_PREFIX)]
     adv_sel = set(adv_sel)
 
+    def money(a):
+        return f'{int(a):,}'.replace(',', ' ')
+
     def item_row(l, a):
         lab = f'<input type="hidden" name="item_label" value="{e(l)}">'
         if str(l).startswith(('Доставка', 'Самовывоз')):   # доставка — полем ниже (одно место для суммы)
-            return f'<tr hidden><td>{lab}<input type="hidden" name="item_amount" value="{int(a)}" class="ct-item ct-dl"></td></tr>'
+            return f'<div hidden>{lab}<input type="hidden" name="item_amount" value="{int(a)}" class="ct-item ct-dl" data-label="{e(l)}"></div>'
         asm = str(l).startswith('Сборка')
-        cls = 'num ct-item' + (' ct-asm' if asm else '')
-        adv = ('<td class="muted small">после работ</td>' if asm else
-               f'<td><label class="adv-cb" title="Считать аванс 30 % от этой позиции"><input type="checkbox" name="adv_item" '
-               f'value="{e(l)}"{" checked" if l in adv_sel else ""}> в аванс</label></td>')
-        hint = '<div class="muted small ct-asm-h"></div>' if asm else ''
-        return (f'<tr class="{"ct-asm-row" if asm else ""}"><td>{e(l)}{lab}{hint}</td>'
-                f'<td class="num"><input name="item_amount" value="{int(a)}" inputmode="numeric" class="{cls}"></td>{adv}</tr>')
-    items_html = ('<thead><tr><th>Позиция</th><th class="num">Сумма, ₽</th><th>Аванс 30 %</th></tr></thead>'
-                  + ''.join(item_row(l, a) for l, a in items))
+        cls = 'num ct-item ct-money' + (' ct-asm' if asm else '')
+        amt = (f'<span class="ct-a"><input name="item_amount" value="{money(a)}" inputmode="numeric" class="{cls}" data-label="{e(l)}"><i>₽</i></span>')
+        if asm:
+            return (f'<div class="ct-row ct-asm-row">{lab}<span class="ct-l">Сборка сруба<span class="muted small ct-asm-h"></span></span>'
+                    f'<span class="ct-note">оплата после сборки, по акту</span>{amt}</div>')
+        adv = (f'<label class="adv-cb" title="Считать аванс 30 % от этой позиции"><input type="checkbox" name="adv_item" '
+               f'value="{e(l)}"{" checked" if l in adv_sel else ""}><span>в аванс</span></label>')
+        return f'<div class="ct-row">{lab}<span class="ct-l">{e(l)}</span>{adv}{amt}</div>'
+    srub_rows = ''.join(item_row(l, a) for l, a in items if not str(l).startswith(('Сборка', 'Доставка', 'Самовывоз')))
+    asm_rows = ''.join(item_row(l, a) for l, a in items if str(l).startswith('Сборка'))
+    dl_rows = ''.join(item_row(l, a) for l, a in items if str(l).startswith(('Доставка', 'Самовывоз')))
     rc = v.get('rc') or {}
     geo = v.get('_geo') or {}
     def rcv(k, d=''):
@@ -124,19 +129,29 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
       chips=_chips("ct-reg", [("= адрес объекта", {"copy": "ct-obj"})]))}
 </div></div></section>
 
-<section class="panel"><header class="ph"><h2>Сруб, доставка, сборка</h2></header><div class="pb">
-<table class="tbl">{items_html}</table>
-<div class="fields">
+<section class="panel"><header class="ph"><h2>Сруб, доставка, сборка</h2><span class="muted small">суммы из КП — можно менять</span></header><div class="pb">
+<div class="rb ct-box"><div class="rb-h"><b>Сруб</b><b class="num" id="ct-srub-sum">—</b></div>
+<div class="ct-rows">{srub_rows}</div>{dl_rows}
+<div class="ct-hint muted small">Галочка «в аванс» — позиция входит в расчёт аванса 30 %.</div></div>
+
+<div class="rb ct-box" id="ct-asm-box"><div class="rb-h"><label class="ct-chk"><input type="checkbox" name="assembly" value="1"{" checked" if str(v.get("assembly")) in ("1", "on") else ""}><b>Сборка на участке заказчика</b></label><b class="num" id="ct-asm-sum">—</b></div>
+<div class="ct-rows">{asm_rows}</div></div>
+
+<div class="rb ct-box"><div class="rb-h"><b>Доставка</b><b class="num" id="ct-dl-sum">—</b></div>
+<div class="seg">{seg}</div>
+<div class="ct-dl-grid" id="ct-dl-grid">
+<label class="ct-big"><span>Расстояние от Никольска</span><span class="ct-a"><input name="delivery_km" value="{e(str(v.get("delivery_km") or ""))}" inputmode="numeric" id="ct-km" placeholder="0" class="num"><i>км</i></span></label>
+<label class="ct-big"><span>Стоимость доставки</span><span class="ct-a"><input name="delivery_cost" value="{e(money(v.get("delivery_cost")) if str(v.get("delivery_cost") or "").isdigit() else str(v.get("delivery_cost") or ""))}" inputmode="numeric" id="ct-dcost" placeholder="0" class="num ct-money"><i>₽</i></span></label>
+</div>
+<div class="muted small ct-hint" id="ct-dhint"></div>
+<div class="fields">{_inp("obj_addr", "Адрес объекта (доставка / сборка)", v.get("obj_addr"), cls="full", ph="обл., район, село / СНТ, участок", extra=' id="ct-obj"',
+      chips=_chips("ct-obj", ([(cl["city"], cl["city"])] if cl["city"] else []) + [("= адрес регистрации", {"copy": "ct-reg"})]))}</div></div>
+
+<div class="rb ct-box"><div class="rb-h"><b>Параметры сруба</b></div><div class="fields">
 {_inp("wood", "Порода дерева", v.get("wood") or "сосна", extra=' id="ct-wood"', chips=_chips("ct-wood", [("сосна", "сосна"), ("ель", "ель"), ("сосна или ель", "сосна или ель"), ("лиственница", "лиственница")]))}
 {_inp("extra", "Дополнительно к параметрам сруба", v.get("extra"), req=False, ph="например: первый венец дубовый")}
-</div>
-<div class="tf-l">Доставка</div><div class="seg">{seg}</div>
-<div class="fields">{_inp("delivery_km", "Расстояние от Никольска, км", v.get("delivery_km"), req=False, ph="км — сумма посчитается", extra=' inputmode="numeric" id="ct-km"')}
-{_inp("delivery_cost", "Стоимость доставки, ₽", v.get("delivery_cost"), req=False, extra=' inputmode="numeric" id="ct-dcost"')}
-<div class="full muted small" id="ct-dhint"></div>
-<label class="check-row"><input type="checkbox" name="assembly" value="1"{" checked" if str(v.get("assembly")) in ("1", "on") else ""}> Сборка на участке заказчика</label>
-{_inp("obj_addr", "Адрес объекта (доставка / сборка)", v.get("obj_addr"), cls="full", ph="обл., район, село / СНТ, участок", extra=' id="ct-obj"',
-      chips=_chips("ct-obj", ([(cl["city"], cl["city"])] if cl["city"] else []) + [("= адрес регистрации", {"copy": "ct-reg"})]))}</div>
+</div></div>
+<div class="kp-total ct-total"><span>Сруб, сборка и доставка</span><b id="ct-sec-total">—</b></div>
 </div></section>
 
 <section class="panel"><header class="ph"><h2>Кровельные работы</h2><span class="muted small">стропильная система и обрешётка · покрытие делает клиент</span></header><div class="pb">
@@ -214,7 +229,9 @@ JS = r'''
   function fmt(x){x=Math.round(x);return (x<0?'− ':'')+String(Math.abs(x)).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' ₽';}
   function fnum(x,d){return Number(x).toLocaleString('ru-RU',{minimumFractionDigits:d||0,maximumFractionDigits:d||0});}
   function mode(){var r=f.querySelector('[name=delivery_mode]:checked');return r?r.value:'own';}
-  function lab(i){return i.closest('tr').querySelector('[name=item_label]').value;}
+  function lab(i){return i.dataset.label;}
+  function sp(x){x=Math.round(+x||0);return String(x).replace(/\B(?=(\d{3})+(?!\d))/g,' ');}
+  function setv(el,x){ el.value=x?sp(x):''; }
   // позиции КП (суммы можно менять в таблице)
   function items(){return [].map.call(f.querySelectorAll('.ct-item'),function(i){return [lab(i),n(i.value),i];});}
   var DL=/^(Доставка|Самовывоз)/, ASM=/^Сборка/, ASM_BASE=/^(Стены|Первый венец|Выносы|Рубленые фронтоны|Веранда)/;
@@ -241,13 +258,14 @@ JS = r'''
   function upd(){
     // сборка — 30 % от сруба, пока сумму не поменяли руками
     if(asmEl){
-      var aa0=asmAuto(); if(!asmEl.dataset.manual) asmEl.value=aa0;
-      var on=f.assembly.checked; asmEl.closest('tr').classList.toggle('off',!on);
+      var aa0=asmAuto(); if(!asmEl.dataset.manual) setv(asmEl,aa0);
+      var on=f.assembly.checked; asmEl.closest('.ct-row').classList.toggle('off',!on); $('ct-asm-box').classList.toggle('off',!on);
       setH(asmH,!on?'не входит в договор — снята галочка «Сборка»':(n(asmEl.value)!==aa0?'своя · 30 % от сруба = '+fmt(aa0)+rst('asm','вернуть'):'30 % от сруба — считается сама'));
     }
     // доставка — по километрам, пока сумму не поменяли руками
     var da=dAuto(), m=mode();
-    if(m==='own'&&da!==null&&!dcost.dataset.manual) dcost.value=da;
+    if(m==='own'&&da!==null&&!dcost.dataset.manual) setv(dcost,da);
+    $('ct-dl-grid').hidden=(m==='pickup');
     setH(dhint,m==='carrier'?'Перевозчику клиент платит сам — в цену договора не входит (сумма в договоре — ориентировочно).'
       :m==='pickup'?'Самовывоз — доставки в цене нет.'
       :da===null?'Укажите километры — сумма посчитается: до 200 км — 25 000 ₽, дальше 150 ₽/км.'
@@ -255,8 +273,14 @@ JS = r'''
     f.querySelectorAll('.ct-dl').forEach(function(h){h.value=m==='own'?n(dcost.value):0;});
     f.srub_cost.value=srub();
     var t=total(), aa=advAuto();
-    if(!price.dataset.manual) price.value=t||'';
-    if(!adv.dataset.manual) adv.value=aa||'';
+    if(!price.dataset.manual) setv(price,t);
+    if(!adv.dataset.manual) setv(adv,aa);
+    // суммы по блокам — как в КП
+    var sr=srub(), asmV=(asmEl&&f.assembly.checked)?n(asmEl.value):0, dlV=m==='own'?n(dcost.value):0;
+    setH($('ct-srub-sum'),fmt(sr));
+    setH($('ct-asm-sum'),f.assembly.checked?fmt(asmV):'<span class="muted">не входит</span>');
+    setH($('ct-dl-sum'),m==='own'?fmt(dlV):m==='carrier'?'<span class="muted">платит клиент</span>':'<span class="muted">самовывоз</span>');
+    setH($('ct-sec-total'),fmt(sr+asmV+dlV));
     var L=later(), P=n(price.value), A=n(adv.value), rawBefore=P-A-L, before=Math.max(0,rawBefore), diff=P-t;
     var names=advItems().map(function(i){return i[0].toLowerCase();}).join(', ')||'—';
     function row(k,v,note){return '<tr><td>'+k+'</td><td class="num"><b>'+v+'</b></td><td class="muted">'+(note||'')+'</td></tr>';}
@@ -270,8 +294,16 @@ JS = r'''
     if(f.roof.checked&&n(rp.value)) comp.push(['Кровельные работы (стропильная система и обрешётка)',n(rp.value)]);
     rows.querySelectorAll('.ex-row').forEach(function(r){var nm=r.querySelector('[name=extra_name]').value.trim(), pr=n(r.querySelector('[name=extra_price]').value); if(nm) comp.push([nm,pr]);});
     if(P&&diff) comp.push([diff<0?'Скидка':'Прочие работы и материалы',diff]);
-    var h='<div class="ct-sum-h">Состав цены (п. 2.1):</div><table class="ct-comp">'
-      +comp.map(function(c){return '<tr><td>'+esc(c[0])+'</td><td class="num">'+(c[1]?fmt(c[1]):'входит в цену')+'</td></tr>';}).join('')
+    var G=[['Сруб',/^(Стены|Первый венец|Выносы|Рубленые фронтоны|Веранда)/],['Работы и доставка',/^(Сборка|Доставка|Кровельные работы)/],['Дополнительные работы и материалы',/./]];
+    var gh='', disc=comp.filter(function(c){return /^(Скидка|Прочие работы и материалы)$/.test(c[0]);}), used={};
+    G.forEach(function(g){
+      var r=comp.filter(function(c,ix){ if(used[ix]||disc.indexOf(c)>=0||!g[1].test(c[0])) return false; used[ix]=1; return true; });
+      if(!r.length) return;
+      gh+='<tr class="grp"><td>'+g[0]+'</td><td class="num">'+fmt(r.reduce(function(s,c){return s+c[1];},0))+'</td></tr>'
+        +r.map(function(c){return '<tr><td>'+esc(c[0])+'</td><td class="num">'+(c[1]?fmt(c[1]):'входит в цену')+'</td></tr>';}).join('');
+    });
+    gh+=disc.map(function(c){return '<tr class="disc"><td>'+esc(c[0])+'</td><td class="num">'+fmt(c[1])+'</td></tr>';}).join('');
+    var h='<div class="ct-sum-h">Состав цены (п. 2.1):</div><table class="ct-comp">'+gh
       +'<tr class="tot"><td>Цена договора<div class="muted small">'+(P!==t?'своя · по позициям '+fmt(t)+rst('price','вернуть расчёт'):'сумма всех позиций')+'</div></td><td class="num">'+fmt(P)+'</td></tr></table>';
     h+='<div class="ct-sum-h">Оплата:</div><table class="ct-sum">'
       +row('Аванс (п. 2.2)',fmt(A),A!==aa?'свой · 30 % было бы '+fmt(aa)+rst('adv','вернуть 30 %'):'30 % от: '+names+' ('+fmt(advBase())+')')
@@ -305,22 +337,22 @@ JS = r'''
         +'<br>'+fnum(R.area,2)+' м² × '+fnum(R.rate)+' ₽ = <b>'+fmt(R.roof_cost)+'</b>';
       rl.innerHTML=window.lumberHtml(R);
       rr.classList.remove('muted'); rl.classList.remove('muted');
-      if(!rp.dataset.manual) rp.value=R.roof_cost;
+      if(!rp.dataset.manual) setv(rp,R.roof_cost);
       var auto=rows.querySelector('.ex-row[data-auto]');
-      if(auto){ auto.querySelector('[name=extra_price]').value=R.lumber_cost; auto.querySelector('[name=extra_desc]').value=R.lumber_desc; }
+      if(auto){ setv(auto.querySelector('[name=extra_price]'),R.lumber_cost); auto.querySelector('[name=extra_desc]').value=R.lumber_desc; }
       hint(); upd();
     }).catch(function(){});
   }
   function hint(){
     if(!R||!rhint) return;
     setH(rhint,n(rp.value)!==R.roof_cost?'своя сумма · по расчёту '+fmt(R.roof_cost)+' · <a href="#" id="ct-roof-reset">подставить</a>':'по расчёту: площадь × ставка');
-    var x=$('ct-roof-reset'); if(x) x.onclick=function(ev){ev.preventDefault();delete rp.dataset.manual;rp.value=R.roof_cost;hint();upd();};
+    var x=$('ct-roof-reset'); if(x) x.onclick=function(ev){ev.preventDefault();delete rp.dataset.manual;setv(rp,R.roof_cost);hint();upd();};
   }
   $('ct-lum-add').addEventListener('click',function(){
     if(!R) return;
     var row=[].filter.call(rows.querySelectorAll('.ex-row'),function(r){return r.querySelector('[name=extra_kind]').value==='lumber';})[0];
     if(!row){ var d=document.createElement('div'); d.innerHTML=tpl.replace('__K__','lumber'); row=d.firstElementChild; row.querySelector('[name=extra_name]').value='Пиломатериалы'; rows.appendChild(row); }
-    row.dataset.auto='1'; row.querySelector('[name=extra_price]').value=R.lumber_cost; row.querySelector('[name=extra_desc]').value=R.lumber_desc; upd();
+    row.dataset.auto='1'; setv(row.querySelector('[name=extra_price]'),R.lumber_cost); row.querySelector('[name=extra_desc]').value=R.lumber_desc; upd();
   });
   rows.addEventListener('input',function(ev){ var r=ev.target.closest('.ex-row'); if(r&&(ev.target.name==='extra_price'||ev.target.name==='extra_desc')) delete r.dataset.auto; });
   // любое своё значение запоминается и больше не перезаписывается расчётом (до «вернуть»)
@@ -387,6 +419,10 @@ JS = r'''
     if(mk==='date'){ if(/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(t.value)) return; d=d.slice(0,8); t.value=d.length>4?d.slice(0,2)+'.'+d.slice(2,4)+'.'+d.slice(4):d.length>2?d.slice(0,2)+'.'+d.slice(2):d; }
     if(mk==='passport'){ d=d.slice(0,10); t.value=d.length>4?d.slice(0,4)+' '+d.slice(4):d; }
   });
+  // деньги — с пробелами по разрядам (удобно читать); при вводе не мешаем, форматируем при уходе с поля
+  function isMoney(el){return el&&(el.classList.contains('ct-money')||el===price||el===adv||el===rp||el.name==='extra_price');}
+  f.addEventListener('focusout',function(ev){ var t=ev.target; if(isMoney(t)&&t.value.trim()&&!/[^\d\s]/.test(t.value)) t.value=sp(n(t.value)); });
+  [price,adv,rp,dcost].concat([].slice.call(f.querySelectorAll('.ct-money,[name=extra_price]'))).forEach(function(el){ if(el&&/^\d+$/.test(el.value.trim())) el.value=sp(el.value); });
   // что уже отличается от расчёта при открытии — считаем своим значением
   if(rp.value) rp.dataset.manual=1;
   if(asmEl && n(asmEl.value)!==asmAuto()) asmEl.dataset.manual=1;
@@ -404,7 +440,10 @@ def contract_done_page(ct, data, cl, me, csrf, items=None, **kw):
                    for k in K.act_kinds(data))
     d = K.prepare(data, K.all_items(data, items))
     paid = data.get('paid') or {}
-    comp = ''.join(f'<tr><td>{e(l)}</td><td class="num">{"− " + db.rub(-a) if a < 0 else db.rub(a)}</td></tr>' for l, a in d['price_rows'])
+    groups, tail = K.price_groups(d['price_rows'])
+    comp = ''.join(f'<tr class="grp"><td>{e(g)}</td><td class="num">{db.rub(sum(a for _, a in r))}</td></tr>'
+                   + ''.join(f'<tr><td>{e(l)}</td><td class="num">{db.rub(a)}</td></tr>' for l, a in r) for g, r in groups)
+    comp += ''.join(f'<tr class="disc"><td>{e(l)}</td><td class="num">{"− " + db.rub(-a) if a < 0 else db.rub(a)}</td></tr>' for l, a in tail)
     comp += f'<tr class="tot"><td>Цена договора</td><td class="num">{db.rub(d["price"])}</td></tr>'
     pays, left = '', 0
     for k, lab, when, amt in K.pay_schedule(data, items):

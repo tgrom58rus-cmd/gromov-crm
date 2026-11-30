@@ -623,17 +623,75 @@ def _keep_rows(t):
                 p.paragraph_format.keep_with_next = True
 
 
+PRICE_GROUPS = (('Сруб', ('Стены', 'Первый венец', 'Выносы', 'Рубленые фронтоны', 'Веранда')),
+                ('Работы и доставка', ('Сборка', 'Доставка', 'Кровельные работы')))
+
+
+def price_groups(rows):
+    """Позиции п. 2.1 по группам: Сруб → Работы и доставка → Дополнительно; скидка/прочее — отдельно в конце."""
+    groups = [[name, []] for name, _ in PRICE_GROUPS] + [['Дополнительные работы и материалы', []]]
+    tail = []
+    for l, a in rows:
+        if l.startswith(('Скидка', 'Прочие работы и материалы по соглашению')):
+            tail.append((l, a)); continue
+        for i, (_, pref) in enumerate(PRICE_GROUPS):
+            if l.startswith(pref):
+                groups[i][1].append((l, a)); break
+        else:
+            groups[-1][1].append((l, a))
+    for gi, (_, pref) in enumerate(PRICE_GROUPS):   # внутри группы — в постоянном порядке (сборка → доставка → кровля)
+        groups[gi][1].sort(key=lambda x: next(j for j, p in enumerate(pref) if x[0].startswith(p)))
+    return [(g, r) for g, r in groups if r], tail
+
+
 def _price_table(doc, d):
-    rows = [(l, ('− ' + rub(abs(a))) if a < 0 else rub(a)) for l, a in d['price_rows']]
-    _money_table(doc, rows, ('Цена Договора', rub(d['price'])))
+    """Таблица п. 2.1: группы с подытогом, нумерация позиций, итог — зелёной полосой."""
+    groups, tail = price_groups(d['price_rows'])
+    n = sum(1 + len(r) for _, r in groups) + len(tail) + 1
+    t = doc.add_table(rows=n, cols=3)
+    _borders(t, 'D8CBB5'); _tbl_indent(t, 1.0); _no_split(t)
+    R = WD_ALIGN_PARAGRAPH.RIGHT
+    i, k = 0, 0
+    one = len(groups) == 1 and not tail
+    for g, rows in groups:
+        c = t.rows[i].cells
+        _cell(c[0], ''); _cell(c[1], g.upper(), True, 9); _cell(c[2], '' if one else rub(sum(a for _, a in rows)), True, 9, R)
+        for x in c:
+            _shade(x)
+        i += 1
+        for l, a in rows:
+            k += 1
+            c = t.rows[i].cells
+            _cell(c[0], f'{k}.', False, 9.5, R); _cell(c[1], l); _cell(c[2], rub(a), align=R)
+            i += 1
+    for l, a in tail:
+        c = t.rows[i].cells
+        _cell(c[0], ''); _cell(c[1], l, False, 10); _cell(c[2], ('− ' + rub(abs(a))) if a < 0 else rub(a), align=R)
+        i += 1
+    c = t.rows[i].cells
+    for j, txt in enumerate(('', 'ЦЕНА ДОГОВОРА', rub(d['price']))):
+        _cell(c[j], txt, True, 10.5, R if j == 2 else None)
+        _shade(c[j], '24382B')
+        for r in c[j].paragraphs[0].runs:
+            r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    _widths(t, (0.9, 10.6, 3.5))
+    _keep_rows(t)
+    gap = _p(doc, after=2); gap.paragraph_format.line_spacing = 0.6
 
 
 def _pay_table(doc, d):
     p = _p(doc, 'График платежей (сводно по пп. 2.2–2.4):', 10, True, WD_ALIGN_PARAGRAPH.LEFT, before=2, after=2)
     p.paragraph_format.left_indent = Cm(1.0); p.paragraph_format.keep_with_next = True
     rows = [(a, b, rub(c)) for a, b, c in d['pay_rows']]
-    _money_table(doc, rows, ('Итого', '', rub(sum(c for _, _, c in d['pay_rows']))),
-                 head=('Платёж', 'Срок', 'Сумма'), widths=(4.2, 7.8, 3.0))
+    t = _money_table(doc, rows, ('Итого', '', rub(sum(c for _, _, c in d['pay_rows']))),
+                     head=('Платёж', 'Срок', 'Сумма'), widths=(4.2, 7.8, 3.0))
+    for c in t.rows[-1].cells:
+        _shade(c, '24382B')
+        for r in c.paragraphs[0].runs:
+            r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    for row in t.rows[1:-1]:   # название платежа — жирным
+        for r in row.cells[0].paragraphs[0].runs:
+            r.bold = True
 
 
 def _render_items(doc, d, items_):
