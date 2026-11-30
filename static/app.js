@@ -25,6 +25,8 @@
       openMax(mx.dataset.maxPhone, mx.dataset.maxLink, mx.dataset.cid);
       return;
     }
+    var cf = e.target.closest('[data-copy-from]');
+    if (cf) { var src = document.getElementById(cf.dataset.copyFrom); copy(src.value).then(function () { toast('Скопировано — вставьте в Авито'); }); return; }
     var cp = e.target.closest('[data-copy]');
     if (cp) { copy(cp.dataset.copy).then(function () { toast(cp.classList.contains('tg-code') ? 'Код скопирован — вставьте его в чат с ботом' : 'Скопировано'); }); return; }
     var tg = e.target.closest('[data-toggle]');
@@ -206,6 +208,34 @@
       }).catch(function () {});
     };
     avChat.addEventListener('input', function () { clearTimeout(avT); avT = setTimeout(run, 350); });
+  }
+  // объявление для Авито: пересчёт при изменении параметров
+  var adForm = document.getElementById('ad-form');
+  if (adForm) {
+    var adT = null;
+    var adVal = function (n) { var el = adForm.querySelector('[name="' + n + '"]:checked') || adForm.querySelector('[name="' + n + '"]'); return el ? el.value : ''; };
+    var adVis = function () {
+      var f2 = adVal('floors') === '2', ext = adVal('extension_mode');
+      adForm.querySelectorAll('.if-2fl').forEach(function (el) { el.hidden = !f2; });
+      adForm.querySelectorAll('.if-p2').forEach(function (el) { el.hidden = !(f2 && adVal('partitions') !== 'no'); });
+      adForm.querySelectorAll('.if-ver').forEach(function (el) { el.hidden = ext !== 'veranda'; });
+      adForm.querySelectorAll('.if-ovh').forEach(function (el) { el.hidden = ext !== 'overhang'; });
+      adForm.querySelector('[name=delivery_mode]').value = adVal('city') ? 'city' : 'pickup';
+    };
+    var adLen = function () { var t = document.getElementById('ad-text'), l = document.getElementById('ad-len'); if (t && l) l.textContent = t.value.length + ' / 7500 знаков'; };
+    var adRun = function () {
+      adVis();
+      var q = new URLSearchParams(new FormData(adForm)); q.set('partial', '1');
+      fetch('/avito-ad?' + q.toString(), {credentials: 'same-origin'}).then(function (r) { return r.text(); }).then(function (h) {
+        document.getElementById('ad-result').innerHTML = h; adLen();
+        q.delete('partial'); if (history.replaceState) history.replaceState(null, '', '/avito-ad?' + q.toString());
+      });
+    };
+    adForm.addEventListener('input', function () { adVis(); clearTimeout(adT); adT = setTimeout(adRun, 400); });
+    adForm.addEventListener('change', function () { clearTimeout(adT); adT = setTimeout(adRun, 50); });
+    adForm.addEventListener('submit', function (ev) { ev.preventDefault(); adRun(); });
+    document.addEventListener('input', function (ev) { if (ev.target.id === 'ad-text') adLen(); });
+    adVis(); adLen();
   }
   // flash-сообщение исчезает, параметр ok убираем из адреса
   var f = document.querySelector('.flash');

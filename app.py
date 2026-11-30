@@ -10,10 +10,12 @@ from pathlib import Path
 
 from aiohttp import web
 
+import adgen
 import avito
 import db
 import tgbot
 import ui
+import ui_ad
 import ui_kp
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
@@ -289,6 +291,65 @@ async def avito_post(request):
     back(f'/c/{cid}', 'Клиент с Авито добавлен' + (' — напомним ответить в Telegram' if due else ''))
 
 
+AD_THUMBS = {}
+
+
+async def ad_get(request):
+    p = {**ui_kp.DEFAULTS, **request.query}
+    try:
+        variant = int(p.get('variant', '1'))
+    except ValueError:
+        variant = 1
+    ad, err = None, ''
+    try:
+        ad = adgen.build(p, variant)
+    except (ValueError, TypeError, KeyError) as exc:
+        err = str(exc) if isinstance(exc, ValueError) else 'Проверьте параметры'
+    if p.get('partial'):
+        return html(ui_ad.result_html(ad, err))
+    return html(ui_ad.ad_page(p, ad, request['user'], error=err, **kw(request)))
+
+
+def _ad_file(name):
+    if name not in adgen.PHOTOS:
+        raise web.HTTPNotFound()
+    return adgen.PHOTO_DIR / name
+
+
+async def ad_photo(request):
+    path = _ad_file(request.match_info['name'])
+    if request.query.get('w'):
+        if path.name not in AD_THUMBS:
+            from io import BytesIO
+            from PIL import Image
+            im = Image.open(path)
+            im.thumbnail((360, 360))
+            buf = BytesIO()
+            im.convert('RGB').save(buf, 'JPEG', quality=78)
+            AD_THUMBS[path.name] = buf.getvalue()
+        return web.Response(body=AD_THUMBS[path.name], content_type='image/jpeg', headers={'Cache-Control': 'private, max-age=86400'})
+    return web.FileResponse(path, headers={'Cache-Control': 'private, max-age=86400',
+                                           'Content-Disposition': f'attachment; filename="{path.name}"'})
+
+
+async def ad_zip(request):
+    import io
+    import zipfile
+    try:
+        variant = int(request.query.get('v', '1'))
+    except ValueError:
+        variant = 1
+    variant = variant if variant in (1, 2, 3) else 1
+    k = (variant - 1) * 3
+    names = (adgen.PHOTOS[k:] + adgen.PHOTOS[:k])[:10]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_STORED) as z:
+        for i, n in enumerate(names, 1):
+            z.write(adgen.PHOTO_DIR / n, f'{i:02d}-{n}')
+    return web.Response(body=buf.getvalue(), content_type='application/zip',
+                        headers={'Content-Disposition': f'attachment; filename="avito-foto-v{variant}.zip"'})
+
+
 async def tasks(request):
     scope = request.query.get('scope', '')
     me = request['user']
@@ -527,6 +588,7 @@ def make_app():
     r.add_post('/ui/stage/{id:\\d+}', api_stage)
     r.add_post('/t/{id:\\d+}/done', task_done)
     r.add_get('/clients/new', new_get); r.add_post('/clients/new', new_post)
+    r.add_get('/avito-ad', ad_get); r.add_get('/ad/photo/{name}', ad_photo); r.add_get('/ad/photos.zip', ad_zip)
     r.add_get('/clients/avito', avito_get); r.add_post('/clients/avito', avito_post); r.add_post('/ui/avito-parse', avito_parse)
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)

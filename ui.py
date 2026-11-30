@@ -67,7 +67,7 @@ def panel(title, body, icon='', actions='', cls='', pid=''):
 def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn=False):
     nav = banner = ''
     if user:
-        items = [('board', '/', 'Воронка', '▦'), ('tasks', '/tasks', 'Задачи', '✓'), ('kp', '/kp', 'КП', '₽'),
+        items = [('board', '/', 'Воронка', '▦'), ('tasks', '/tasks', 'Задачи', '✓'), ('kp', '/kp', 'КП', '₽'), ('ad', '/avito-ad', 'Авито', 'А'),
                  ('new', '/clients/new', 'Клиент', '+'), ('stats', '/stats', 'Статистика', '∑'), ('settings', '/settings', 'Настройки', '⚙')]
         links = ''
         for key, href, label, ic in items:
@@ -87,8 +87,8 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=22"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=22"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=23"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=23"></script></body></html>'''
 
 
 def login_page(error=''):
