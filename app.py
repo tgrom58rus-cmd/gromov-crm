@@ -563,7 +563,6 @@ async def contract_new(request):
         v['number'] = db.next_contract_number()
         v['date'] = datetime.now().strftime('%d.%m.%Y')
         v['deadline'] = (datetime.now() + timedelta(days=30)).strftime('%d.%m.%Y')
-        v['warranty'] = '12 (двенадцать) месяцев'
         v['extras'] = []
     if not cl:
         raise web.HTTPNotFound(text='Клиент не найден')

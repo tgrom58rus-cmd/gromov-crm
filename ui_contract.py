@@ -85,7 +85,6 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("roof_cover", "Кровельное покрытие", v.get("roof_cover"), req=False, ph="металлочерепица 0,45 мм", cls="full")}
 {_inp("roof_more", "Что ещё входит", v.get("roof_more"), req=False, ph="обрешётка, плёнка, планки, водостоки…", cls="full")}
 {_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline"), req=False, ph="в течение 20 рабочих дней после сборки")}
-{_inp("roof_warranty", "Гарантия на кровлю", v.get("roof_warranty"), req=False, ph="12 (двенадцать) месяцев")}
 </div><div class="tf-l">Кровельные материалы</div><div class="seg">{rseg}</div></div>
 </div></section>
 </div><div>
@@ -102,7 +101,6 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <div class="full muted small" id="ct-calc"></div>
 {_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026")}
 {_inp("shipment", "Отгрузка / доставка", v.get("shipment"), ph="ориентировочно в мае 2027 г.")}
-{_inp("warranty", "Гарантия на сруб", v.get("warranty") or "12 (двенадцать) месяцев", req=False)}
 {_inp("number", "Номер договора", v.get("number"))}
 {_inp("date", "Дата договора", v.get("date"), ph="дд.мм.гггг")}
 </div></div></section>
@@ -144,7 +142,7 @@ JS = r'''
     var before=Math.max(0,n(price.value)-n(adv.value)-later);
     info.innerHTML='Сруб: '+fmt(base.srub)+' · аванс 30 % = '+fmt(advAuto)+' · по расчёту итого '+fmt(t)
       +(n(price.value)!==t?' · <b>цена изменена вручную</b> <a href="#" id="ct-reset">вернуть расчёт</a>':'')
-      +'<br>До отгрузки: '+fmt(before)+(later?' · после выполнения (сборка, крыша): '+fmt(later):'');
+      +'<br>Остаток после получения сруба: '+fmt(before)+(later?' · после выполнения (сборка, крыша): '+fmt(later):'');
     var r=document.getElementById('ct-reset'); if(r) r.onclick=function(ev){ev.preventDefault();delete price.dataset.manual;upd();};
   }
   price.addEventListener('input',function(){price.dataset.manual=1;upd();});
