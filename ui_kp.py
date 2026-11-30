@@ -115,7 +115,19 @@ def _model_block(model_q):
             f'<button type="button" class="btn" data-copy="{e(url)}">Копировать</button></div></label></div></section>')
 
 
-def kp_done_page(q, payload, me, csrf, model_q='', **kw):
+def _text_block(text):
+    if not text:
+        return ''
+    n = text.count('\n') + 2
+    return ('<section class="panel kp-text"><header class="ph"><h2>Текст КП для мессенджера</h2>'
+            '<span class="muted small">можно поправить перед отправкой</span></header><div class="pb">'
+            f'<textarea id="kp-text" rows="{min(n + 4, 34)}" spellcheck="true">{e(text)}</textarea>'
+            '<div class="row"><button type="button" class="btn primary" data-copy-from="kp-text" '
+            'data-toast="Текст скопирован — вставьте в чат с клиентом">📋 Скопировать текст</button></div>'
+            '<p class="muted small">Вставьте в MAX, WhatsApp или Telegram. Можно отправить вместе с PDF.</p></div></section>')
+
+
+def kp_done_page(q, payload, me, csrf, model_q='', text='', **kw):
     def amt(a):
         return '− ' + db.rub(-a) if a < 0 else db.rub(a)
     items = ''.join(f'<tr><td>{e(l)}</td><td class="num">{amt(a)}</td></tr>' for l, a, *_ in payload.get('items', []))
@@ -127,6 +139,7 @@ def kp_done_page(q, payload, me, csrf, model_q='', **kw):
 <div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
 <a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
 {f'<a class="btn" href="/contract/new?quote={q["id"]}">📝 Сформировать договор</a><a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
+{_text_block(text)}
 {_model_block(model_q)}
 <section class="panel"><header class="ph"><h2>Позиции</h2></header><div class="pb"><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>
 {f'<p class="muted">Комментарий: {e(payload.get("note"))}</p>' if payload.get("note") else ''}</div></section></div>'''

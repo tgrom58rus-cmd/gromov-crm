@@ -465,13 +465,17 @@ async def kp_view(request):
     if not q or not q['payload']:
         raise web.HTTPNotFound(text='КП не найдено')
     payload = json.loads(q['payload'])
-    model_q = ''
+    model_q, text = '', ''
     try:
         from kp import render3d
-        model_q = render3d.to_query(render3d.from_result(_kp_service().calculate({k: str(v) for k, v in (payload.get('params') or {}).items()})))
+        s = _kp_service()
+        r = s.calculate({k: str(v) for k, v in (payload.get('params') or {}).items()})
+        model_q = render3d.to_query(render3d.from_result(r))
+        text = s.client_text(r, payload.get('items', []), payload.get('client_name') or '',
+                             payload.get('valid_until') or '', render3d.site_url() + '/model?' + model_q, payload.get('note') or '')
     except Exception:
-        pass
-    return html(ui_kp.kp_done_page(q, payload, request['user'], model_q=model_q, **kw(request)))
+        log.exception('kp text failed')
+    return html(ui_kp.kp_done_page(q, payload, request['user'], model_q=model_q, text=text, **kw(request)))
 
 
 async def kp_pdf(request):

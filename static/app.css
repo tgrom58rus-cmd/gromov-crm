@@ -349,3 +349,7 @@ li.warn{margin-bottom:8px}
 .roof-t .num{text-align:right;white-space:nowrap}
 .roof-t tr.off td{opacity:.45;text-decoration:line-through}
 .roof-t tr.off td:first-child{text-decoration:none;opacity:1}
+
+/* КП: текст для мессенджера */
+.kp-text textarea{width:100%;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px;border:1px solid #d9cfba;border-radius:10px;background:#fffdf8;resize:vertical;box-sizing:border-box}
+.kp-text .row{margin-top:10px}

@@ -26,7 +26,7 @@
       return;
     }
     var cf = e.target.closest('[data-copy-from]');
-    if (cf) { var src = document.getElementById(cf.dataset.copyFrom); copy(src.value).then(function () { toast('Скопировано — вставьте в Авито'); }); return; }
+    if (cf) { var src = document.getElementById(cf.dataset.copyFrom); copy(src.value).then(function () { toast(cf.dataset.toast || 'Скопировано — вставьте в Авито'); }); return; }
     var cp = e.target.closest('[data-copy]');
     if (cp) { copy(cp.dataset.copy).then(function () { toast(cp.classList.contains('tg-code') ? 'Код скопирован — вставьте его в чат с ботом' : 'Скопировано'); }); return; }
     var tg = e.target.closest('[data-toggle]');
