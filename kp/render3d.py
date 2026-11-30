@@ -144,6 +144,8 @@ def build_logs(S):
     if S['part'] in ('1', '2'):
         for i in range(npart):
             z0, z1 = -B / 2 - end_len(i + 1, 0, 1), B / 2 + end_len(i + 1, 1, 1)
+            if i == n - 1:      # верхнее бревно поперечной стенки — тоже выпуск под стропила
+                z0, z1 = -B / 2 - rel, B / 2 + rel
             add(z1 - z0, .96, 'z', 0, r * 1.05 if flat and i == 0 else yS(i), (z0 + z1) / 2, 'part', i)
     if S['part'] == '2':
         zp = B * .12
