@@ -7,6 +7,7 @@ import os
 import secrets
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -68,7 +69,8 @@ async def auth(request, handler):
 def kw(request, **extra):
     u = request['user']
     overdue = sum(1 for t in db.task_list(u['id']) if t['due'] < db.now())
-    return dict(csrf=request['csrf'], overdue=overdue, flash=request.query.get('ok', ''), **extra)
+    tgwarn = not u['tg_chat'] and bool(request.app.get('bot_username'))
+    return dict(csrf=request['csrf'], overdue=overdue, flash=request.query.get('ok', ''), tgwarn=tgwarn, **extra)
 
 
 def html(text, status=200):
@@ -117,8 +119,10 @@ async def logout(request):
 # ---------------------------------------------------------------- воронка и клиенты
 async def board(request):
     args = dict(request.query)
-    cols = db.board(args.get('q', ''), args.get('owner') or None, args.get('source') or None)
-    return html(ui.board_page(cols, db.users(), args, user=request['user'], **kw(request)))
+    owner = args.get('owner') or None
+    cols = db.board(args.get('q', ''), owner, args.get('source') or None)
+    summary = db.board_summary(int(owner) if owner and owner.isdigit() else None)
+    return html(ui.board_page(cols, db.users(), args, user=request['user'], summary=summary, **kw(request)))
 
 
 async def client_get(request):
@@ -163,6 +167,37 @@ async def client_note(request):
     if d.get('text', '').strip():
         db.add_note(cid, request['user']['id'], d['text'][:4000])
     back(f'/c/{cid}')
+
+
+async def client_take(request):
+    cid = int(request.match_info['id'])
+    cl = db.take_client(cid, request['user']['id'])
+    if cl and cl['owner_id'] == request['user']['id']:
+        back(f'/c/{cid}', 'Клиент закреплён за вами')
+    back(f'/c/{cid}', 'У клиента уже есть ответственный')
+
+
+async def client_touch(request):
+    cid = int(request.match_info['id'])
+    d = await request.post()
+    kind = d.get('kind', '')
+    if kind not in db.TOUCHES or not db.client(cid):
+        back(f'/c/{cid}')
+    label = db.touch(cid, request['user']['id'], kind, d.get('text', '')[:300])
+    back(f'/c/{cid}', 'В историю: ' + label)
+
+
+async def api_touch(request):
+    """Отметка «написали клиенту» из кнопки MAX / шаблонов (fetch, JSON)."""
+    if not hmac.compare_digest(request.headers.get('X-CSRF', ''), request['csrf']):
+        raise web.HTTPForbidden()
+    body = await request.json()
+    cid = int(request.match_info['id'])
+    kind = body.get('kind', 'wrote')
+    if kind not in db.TOUCHES or not db.client(cid):
+        return web.json_response({'ok': False})
+    label = db.touch(cid, request['user']['id'], kind, str(body.get('text', ''))[:300])
+    return web.json_response({'ok': True, 'label': label})
 
 
 async def client_task(request):
@@ -215,7 +250,9 @@ async def tasks(request):
 
 
 async def stats(request):
-    return html(ui.stats_page(db.stats(), request['user'], **kw(request)))
+    days = to_int(request.query.get('days')) or 30
+    days = days if days in (7, 30, 90, 365) else 30
+    return html(ui.stats_page(db.stats(days), request['user'], **kw(request)))
 
 
 # ---------------------------------------------------------------- КП
@@ -324,12 +361,14 @@ async def settings(request):
     code = request.query.get('code', '')
     bot_name = request.app.get('bot_username', '')
     link = f'https://t.me/{bot_name}?start={code}' if code and bot_name else ''
-    return html(ui.settings_page(db.users(active_only=False), me, bot_name=bot_name, code_link=link, **kw(request)))
+    k = kw(request)
+    k['tgwarn'] = False
+    return html(ui.settings_page(db.users(active_only=False), me, bot_name=bot_name, code_link=link, **k))
 
 
 async def settings_tg(request):
     code = db.tg_code(request['user']['id'])
-    raise web.HTTPSeeOther('/settings?code=' + code + '&ok=' + 'Нажмите «Подключить Telegram» и затем «Запустить» в боте')
+    raise web.HTTPSeeOther('/settings?code=' + code + '&ok=' + quote('Нажмите «Открыть бот и подключить», затем «Старт» в Telegram'))
 
 
 async def settings_password(request):
@@ -414,6 +453,7 @@ def make_app():
     r.add_get('/', board); r.add_get('/c/{id:\\d+}', client_get)
     r.add_post('/c/{id:\\d+}/edit', client_edit); r.add_post('/c/{id:\\d+}/stage', client_stage)
     r.add_post('/c/{id:\\d+}/note', client_note); r.add_post('/c/{id:\\d+}/task', client_task)
+    r.add_post('/c/{id:\\d+}/touch', client_touch); r.add_post('/c/{id:\\d+}/take', client_take); r.add_post('/ui/touch/{id:\\d+}', api_touch)
     r.add_post('/ui/stage/{id:\\d+}', api_stage)
     r.add_post('/t/{id:\\d+}/done', task_done)
     r.add_get('/clients/new', new_get); r.add_post('/clients/new', new_post)

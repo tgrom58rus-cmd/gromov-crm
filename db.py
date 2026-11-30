@@ -64,8 +64,10 @@ def init():
             c.execute('ALTER TABLE quotes ADD COLUMN payload TEXT')
         if 'user_id' not in cols:
             c.execute('ALTER TABLE quotes ADD COLUMN user_id INTEGER')
-        if 'max_link' not in {r[1] for r in c.execute('PRAGMA table_info(clients)')}:
-            c.execute("ALTER TABLE clients ADD COLUMN max_link TEXT DEFAULT ''")
+        ccols = {r[1] for r in c.execute('PRAGMA table_info(clients)')}
+        for col, ddl in (('max_link', "TEXT DEFAULT ''"), ('last_lead', 'REAL'), ('leads', 'INTEGER DEFAULT 0'), ('last_touch', 'REAL')):
+            if col not in ccols:
+                c.execute(f'ALTER TABLE clients ADD COLUMN {col} {ddl}')
         login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
         password = os.getenv('CRM_ADMIN_PASSWORD', '')
         name = os.getenv('CRM_ADMIN_NAME', '').strip()
@@ -366,6 +368,38 @@ def board(q='', owner=None, source=None, closed_days=30):
     return cols
 
 
+TOUCHES = {
+    'wrote': '✉️ Написали клиенту в MAX',
+    'answered': '💬 Клиент ответил',
+    'noanswer': '⏳ Клиент не отвечает',
+    'meeting': '📅 Договорились о встрече',
+    'kp_sent': '📄 КП отправлено клиенту',
+    'thinking': '🤔 Клиент думает',
+}
+
+
+def touch(cid, user_id, kind, text=''):
+    """Касание: любая связь с клиентом. Пишется в историю, обновляет «последний контакт»."""
+    label = TOUCHES.get(kind, '✉️ Связь с клиентом')
+    with conn() as c:
+        event(c, cid, user_id, 'touch', label + (f' · {text.strip()}' if text and text.strip() else ''))
+        c.execute('UPDATE clients SET last_touch=? WHERE id=?', (now(), cid))
+    return label
+
+
+def board_summary(owner=None):
+    with conn() as c:
+        w = ' AND cl.owner_id=?' if owner else ''
+        a = (owner,) if owner else ()
+        new = c.execute(f"SELECT COUNT(*) FROM clients cl WHERE stage='new'{w}", a).fetchone()[0]
+        no_task = c.execute(f"SELECT COUNT(*) FROM clients cl WHERE stage NOT IN ('won','lost'){w} AND NOT EXISTS "
+                            "(SELECT 1 FROM tasks t WHERE t.client_id=cl.id AND t.done IS NULL)", a).fetchone()[0]
+        late = c.execute('SELECT COUNT(*) FROM tasks t LEFT JOIN clients cl ON cl.id=t.client_id WHERE t.done IS NULL AND t.due<?'
+                         + (' AND (t.user_id=? OR t.user_id IS NULL)' if owner else ''), (now(), *a)).fetchone()[0]
+        pipe = c.execute(f"SELECT COUNT(*), COALESCE(SUM(amount),0) FROM clients cl WHERE stage NOT IN ('won','lost'){w}", a).fetchone()
+    return {'new': new, 'no_task': no_task, 'late': late, 'open': pipe[0], 'open_sum': pipe[1]}
+
+
 # ---------------------------------------------------------------- задачи
 def add_task(cid, user_id, title, due, created_by=None):
     with conn() as c:
@@ -458,15 +492,25 @@ def ingest_lead(p):
     if is_new:
         cid = create_client(name, phone, source, city=str(p.get('city') or ''), obj=str(p.get('object') or ''),
                             comment=str(p.get('comment') or ''), amount=q.get('total') or 0)
+        with conn() as c:
+            c.execute('UPDATE clients SET last_lead=?, leads=1 WHERE id=?', (now(), cid))
+            if p.get('comment'):
+                event(c, cid, None, 'lead', f'Заявка · {SOURCES.get(source, "")} · {p.get("comment")}')
         add_task(cid, None, 'Связаться с новым клиентом', now() + 15 * 60)
     else:
         cid = existing['id']
         with conn() as c:
-            event(c, cid, None, 'system', f'Повторная заявка · {SOURCES.get(source, "")}' + (f' · {p.get("comment")}' if p.get('comment') else ''))
+            event(c, cid, None, 'lead', f'🔁 Повторная заявка · {SOURCES.get(source, "")}' + (f' · {p.get("comment")}' if p.get('comment') else ''))
+            c.execute('UPDATE clients SET last_lead=?, leads=COALESCE(leads,1)+1 WHERE id=?', (now(), cid))
             if p.get('object') and not existing['object']:
                 c.execute('UPDATE clients SET object=? WHERE id=?', (str(p['object']), cid))
+            if p.get('city') and not existing['city']:
+                c.execute('UPDATE clients SET city=? WHERE id=?', (str(p['city']), cid))
+            has_task = c.execute('SELECT 1 FROM tasks WHERE client_id=? AND done IS NULL AND due<=?', (cid, now() + 3 * 3600)).fetchone()
         if existing['stage'] == 'lost':
             set_stage(cid, 'new', None)
+        if not has_task:
+            add_task(cid, existing['owner_id'], 'Повторная заявка — связаться с клиентом', now() + 15 * 60)
     if q:
         payload = None
         if isinstance(q.get('params'), dict) and isinstance(q.get('items'), list):
@@ -485,7 +529,18 @@ def stats(days=30):
         total = c.execute('SELECT COUNT(*) FROM clients WHERE created>?', (since,)).fetchone()[0]
         won = c.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('contract','production','delivery','won') AND created>?", (since,)).fetchone()
         pipeline = c.execute("SELECT COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('new','contacted','discuss','quote','meeting')").fetchone()[0]
-    return {'total': total, 'by_source': by_source, 'deals': won[0], 'deals_sum': won[1], 'pipeline': pipeline}
+        by_stage = {r['stage']: (r['n'], r['s']) for r in c.execute(
+            "SELECT stage, COUNT(*) n, COALESCE(SUM(amount),0) s FROM clients WHERE stage NOT IN ('won','lost') OR stage_changed>? GROUP BY stage", (since,))}
+        lost = c.execute("SELECT COALESCE(NULLIF(lost_reason,''),'Без причины') r, COUNT(*) n FROM clients WHERE stage='lost' AND stage_changed>? "
+                         "GROUP BY r ORDER BY n DESC", (since,)).fetchall()
+        by_owner = c.execute("SELECT COALESCE(u.name,'Не назначен') AS oname, COUNT(*) n, "
+                             "SUM(CASE WHEN cl.stage IN ('contract','production','delivery','won') THEN 1 ELSE 0 END) deals, "
+                             "COALESCE(SUM(CASE WHEN cl.stage IN ('contract','production','delivery','won') THEN cl.amount END),0) deals_sum "
+                             "FROM clients cl LEFT JOIN users u ON u.id=cl.owner_id WHERE cl.created>? GROUP BY oname ORDER BY n DESC", (since,)).fetchall()
+        quotes = c.execute("SELECT COUNT(*) FROM quotes WHERE source='crm' AND created>?", (since,)).fetchone()[0]
+        lost_n = c.execute("SELECT COUNT(*) FROM clients WHERE stage='lost' AND stage_changed>?", (since,)).fetchone()[0]
+    return {'total': total, 'by_source': by_source, 'deals': won[0], 'deals_sum': won[1], 'pipeline': pipeline, 'days': days,
+            'by_stage': by_stage, 'lost': lost, 'lost_n': lost_n, 'by_owner': by_owner, 'quotes': quotes}
 
 
 def meta_get(k, default=None):

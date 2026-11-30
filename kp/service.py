@@ -5,7 +5,7 @@
 """
 from datetime import datetime, timedelta
 
-from .calculator import (CUT_STYLES, DIAMETER_LABELS, calc_banya, cost_items, parse_number, partition_label,
+from .calculator import (CUT_STYLES, DIAMETER_LABELS, calc_banya, cost_items, parse_number,
                          partition_length_for)
 from .delivery import CITIES
 from . import pdf_quote

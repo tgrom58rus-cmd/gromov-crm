@@ -3,16 +3,28 @@
 
   // быстрые кнопки: время задачи, текст задачи, причина отказа
   document.addEventListener('click', function (e) {
+    var h = e.target.closest('[data-hist]');
+    if (h) { filterHist(h); return; }
+    var ti = e.target.closest('[data-tpl]');
+    if (ti) { pickTpl(ti.dataset.tpl); return; }
+    if (e.target.closest('#tpl-send')) { sendTpl(); return; }
+    if (e.target.closest('#tpl-copy')) { copy(tplText.value).then(function () { toast('Текст скопирован'); }); return; }
+    var mk = e.target.closest('[data-mark]');
+    if (mk) { markTouch(mk.dataset.mark, 'wrote', ''); return; }
     var b = e.target.closest('.chip');
     if (b) {
       var form = b.closest('form');
+      if (!form) return;
       if (b.dataset.when) { form.querySelector('[name=due]').value = b.dataset.when; mark(b); }
       if (b.dataset.title) { var t = form.querySelector('[name=title]'); t.value = b.dataset.title; t.focus(); mark(b); }
       if (b.dataset.reason) { form.querySelector('[name=reason]').value = b.dataset.reason; mark(b); }
       return;
     }
     var mx = e.target.closest('[data-max-phone]');
-    if (mx) { openMax(mx.dataset.maxPhone, mx.dataset.maxLink); return; }
+    if (mx) {
+      openMax(mx.dataset.maxPhone, mx.dataset.maxLink, mx.dataset.cid);
+      return;
+    }
     var cp = e.target.closest('[data-copy]');
     if (cp) { copy(cp.dataset.copy).then(function () { toast('Номер скопирован'); }); return; }
     var tg = e.target.closest('[data-toggle]');
@@ -42,14 +54,62 @@
     t._h = setTimeout(function () { t.className = ''; }, long ? 7000 : 2200);
   }
   // MAX не умеет открывать чат по номеру: копируем номер и открываем MAX, дальше «Найти по номеру» → вставить
-  function openMax(phone, link) {
-    if (link) { window.open(link, '_blank', 'noopener'); return; }
-    var w = window.open('https://web.max.ru/', '_blank', 'noopener');
-    copy(phone).then(function () {
-      toast('<b>Номер ' + phone.replace(/[<>&]/g, '') + ' скопирован.</b><br>В MAX: «Контакты» → «+» → «Найти по номеру» → вставьте номер.', true);
-    });
-    return w;
+  function markBtn(cid) {
+    return cid ? '<br><button type="button" class="toast-btn" data-mark="' + cid + '">✓ Отметить в истории: написали клиенту</button>' : '';
   }
+  function openMax(phone, link, cid, noCopy) {
+    if (link) {
+      window.open(link, '_blank', 'noopener');
+      if (cid) toast('Открыли профиль клиента в MAX.' + markBtn(cid), true);
+      return;
+    }
+    window.open('https://web.max.ru/', '_blank', 'noopener');
+    if (noCopy) return;
+    copy(phone).then(function () {
+      toast('<b>Номер ' + phone.replace(/[<>&]/g, '') + ' скопирован.</b><br>В MAX: «Контакты» → «+» → «Найти по номеру» → вставьте номер.' + markBtn(cid), true);
+    });
+  }
+  function markTouch(cid, kind, text) {
+    return fetch('/ui/touch/' + cid, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRF': csrf},
+      body: JSON.stringify({kind: kind, text: text})
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.ok) { toast('✓ В историю: ' + j.label.replace(/[<>&]/g, '')); setTimeout(function () { location.reload(); }, 1300); }
+    }).catch(function () { toast('Не удалось сохранить — обновите страницу'); });
+  }
+  // история: фильтр по типу событий
+  function filterHist(btn) {
+    mark(btn);
+    var g = btn.dataset.hist;
+    document.querySelectorAll('.timeline .ev').forEach(function (li) { li.hidden = g !== 'all' && li.dataset.g !== g; });
+  }
+  // шаблоны сообщений
+  var tplData = [], tplText = document.getElementById('tpl-text'), tplCur = null;
+  try { tplData = JSON.parse((document.getElementById('tpl-data') || {}).textContent || '[]'); } catch (x) {}
+  function pickTpl(id) {
+    tplCur = tplData.filter(function (t) { return t.id === id; })[0];
+    if (!tplCur || !tplText) return;
+    tplText.value = tplCur.text;
+    document.querySelectorAll('[data-tpl]').forEach(function (b) { b.classList.toggle('on', b.dataset.tpl === id); });
+  }
+  if (tplData.length) pickTpl(tplData[0].id);
+  function sendTpl() {
+    var b = document.getElementById('tpl-send');
+    copy(tplText.value).then(function () {
+      openMax(b.dataset.maxPhone, b.dataset.maxLink, null, true);
+      var dlg = b.closest('dialog'); if (dlg) dlg.close();
+      var phone = b.dataset.maxPhone.replace(/[<>&]/g, '');
+      toast('<b>Текст скопирован.</b> ' + (b.dataset.maxLink ? 'Вставьте его в чат с клиентом.' :
+        'В MAX найдите клиента по номеру ' + phone + ' («Контакты» → «+» → «Найти по номеру») и вставьте текст.') +
+        '<br><button type="button" class="toast-btn" data-mark-tpl="1">✓ Отметить в истории: «' + (tplCur ? tplCur.title : '') + '»</button>', true);
+    });
+  }
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('[data-mark-tpl]') || !tplCur) return;
+    var cid = document.getElementById('tpl-send').dataset.cid;
+    markTouch(cid, tplCur.kind, tplCur.title);
+  });
   function mark(b) {
     b.parentNode.querySelectorAll('.chip').forEach(function (x) { x.classList.remove('on'); });
     b.classList.add('on');

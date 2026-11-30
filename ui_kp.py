@@ -48,10 +48,10 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <form method="post" action="/kp/make" id="kp-form" class="kp"><input type="hidden" name="csrf" value="{csrf}">
 <div class="grid2">
 <div>
-<section class="panel"><h2>Клиент</h2>{who}
-<div class="fields"><label class="full">Имя в КП (обращение)<input name="client_name" value="{e(name_val)}" maxlength="60" placeholder="Например, Иван"></label></div></section>
+<section class="panel"><header class="ph"><h2>Клиент</h2></header><div class="pb">{who}
+<div class="fields"><label class="full">Имя в КП (обращение)<input name="client_name" value="{e(name_val)}" maxlength="60" placeholder="Например, Иван"></label></div></div></section>
 
-<section class="panel"><h2>Сруб</h2>
+<section class="panel"><header class="ph"><h2>Сруб</h2></header><div class="pb">
 {_radio('project_type', p['project_type'], [('баня', 'Баня'), ('дом', 'Дом')])}
 {_radio('floors', p['floors'], [('1', '1 этаж'), ('2', '2 этажа')])}
 <div class="fields">{_num('length', p['length'], 'Длина, м')}{_num('width', p['width'], 'Ширина, м')}
@@ -59,24 +59,24 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 {_num('ridge', p['ridge'], 'Рубленые фронтоны, м (0 — без)')}
 <label>Бревно<select name="diameter"><option value="20-25"{" selected" if p["diameter"] == "20-25" else ""}>20–25 см</option><option value="25-32"{" selected" if p["diameter"] == "25-32" else ""}>25–32 см</option></select></label>
 <label>Рубка<select name="cut_style">{''.join(f'<option value="{v}"{" selected" if p["cut_style"] == v else ""}>{t}</option>' for v, t in (("чаша", "В чашу"), ("дикий", "Дикий стиль"), ("лапа", "В лапу")))}</select></label>
-<label class="check-row"><input type="checkbox" name="flat_crown" value="1"{" checked" if p["flat_crown"] else ""}> Первый венец в плоскость</label></div></section>
+<label class="check-row"><input type="checkbox" name="flat_crown" value="1"{" checked" if p["flat_crown"] else ""}> Первый венец в плоскость</label></div></div></section>
 
-<section class="panel"><h2>Перегородки и веранда</h2>
+<section class="panel"><header class="ph"><h2>Перегородки и веранда</h2></header><div class="pb">
 {_radio('partitions', p['partitions'], [('no', 'Без перегородок'), ('1', '1 перегородка'), ('2', '2 перегородки'), ('custom', 'Своя длина')])}
 <div class="fields"><div class="if-pcustom">{_num('partition_length', p['partition_length'], 'Общая длина перегородок, м')}</div>
 <div class="if-p2 full">{_radio('partitions2', p['partitions2'], [('same', '2 этаж: такие же'), ('none', '2 этаж: без перегородок')])}</div></div>
 {_radio('extension_mode', p['extension_mode'], [('none', 'Без веранды'), ('veranda', 'Веранда'), ('overhang', 'Только выносы')])}
 <div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div><div class="if-ver">{_num('veranda_width', p['veranda_width'], 'Ширина веранды, м')}</div>
-<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Общая длина выносов, м')}</div></div></section>
+<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Общая длина выносов, м')}</div></div></div></section>
 
-<section class="panel"><h2>Доставка</h2>
+<section class="panel"><header class="ph"><h2>Доставка</h2></header><div class="pb">
 {_radio('delivery_mode', p['delivery_mode'], [('pickup', 'Самовывоз'), ('city', 'Город из списка'), ('manual', 'Указать км')])}
 <div class="fields"><div class="if-city full"><label>Город<select name="city"><option value="">— выберите —</option>{cities}</select></label></div>
-<div class="if-km">{_num('distance', p['distance'], 'Расстояние от Никольска, км', '1')}</div></div></section>
+<div class="if-km">{_num('distance', p['distance'], 'Расстояние от Никольска, км', '1')}</div></div></div></section>
 </div>
 
 <div class="sticky-col">
-<section class="panel"><h2>Позиции КП</h2>
+<section class="panel"><header class="ph"><h2>Позиции КП</h2></header><div class="pb">
 <div id="kp-error" class="err" hidden></div>
 <table class="items" id="items"><tbody></tbody></table>
 <div class="row"><button type="button" class="chip" id="add-row">+ Своя строка</button><button type="button" class="chip" id="add-discount">− Скидка</button>
@@ -84,8 +84,8 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <div class="kp-total"><span>Итого в КП</span><b id="total">—</b></div>
 <label class="note-l">Комментарий в КП (увидит клиент)<textarea name="note" rows="3" maxlength="600" placeholder="Например: цена с учётом скидки при предоплате до 15 декабря">{e(note)}</textarea></label>
 <button class="btn primary wide" id="make">Сформировать КП (PDF)</button>
-<p class="muted small">КП сохранится{" в карточке клиента" if client else ""} — его можно скачать снова или сделать копию с правками.</p></section>
-{f'<section class="panel"><h2>Последние КП</h2><ul class="plain">{rec}</ul></section>' if rec else ''}
+<p class="muted small">КП сохранится{" в карточке клиента" if client else ""} — его можно скачать снова или сделать копию с правками.</p></div></section>
+{f'<section class="panel"><header class="ph"><h2>Последние КП</h2></header><div class="pb"><ul class="plain">{rec}</ul></div></section>' if rec else ''}
 </div></div></form>
 <script id="kp-init" type="application/json">{init}</script>'''
     return page('КП', body, active='kp', csrf=csrf, user=me, **kw)
@@ -98,11 +98,11 @@ def kp_done_page(q, payload, me, csrf, **kw):
     body = f'''<a class="back" href="{f"/c/{q['client_id']}" if q["client_id"] else "/kp"}">← {"Карточка клиента" if q["client_id"] else "КП"}</a>
 <h1>КП № GL-{e(q["number"])} готово</h1>
 <p class="hint">{e(q["client_name"] or payload.get("client_name") or "Без карточки клиента")} · {e(db.fmt_dt(q["created"]))} · составил {e(q["user_name"] or "")}</p>
-<div class="grid2"><section class="panel"><h2>Отправить клиенту</h2>
+<div class="grid2"><section class="panel"><header class="ph"><h2>Отправить клиенту</h2></header><div class="pb">
 <p>1. Скачайте PDF. &nbsp;2. Отправьте его клиенту в MAX.</p>
 <div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
 <a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
-{f'<a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></section>
-<section class="panel"><h2>Позиции</h2><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>
-{f'<p class="muted">Комментарий: {e(payload.get("note"))}</p>' if payload.get("note") else ''}</section></div>'''
+{f'<a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
+<section class="panel"><header class="ph"><h2>Позиции</h2></header><div class="pb"><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>
+{f'<p class="muted">Комментарий: {e(payload.get("note"))}</p>' if payload.get("note") else ''}</div></section></div>'''
     return page('КП готово', body, active='kp', csrf=csrf, user=me, **kw)

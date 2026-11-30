@@ -1,5 +1,4 @@
 import json
-import math
 from decimal import Decimal, ROUND_CEILING
 
 # Справочник расстояний от г. Никольск, Пензенская область (км).
