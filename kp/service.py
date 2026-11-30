@@ -108,52 +108,48 @@ def _mm(x):
 
 
 def client_text(r, items, client_name='', valid_until='', model_url='', note=''):
-    """Компактный текст КП для MAX / WhatsApp / Telegram. Без формул и расчётов — только итог и выгоды."""
-    typ = (r.get('project_type') or 'баня').capitalize()
+    """Короткий продающий текст КП для MAX / WhatsApp / Telegram. Без формул — только итог и выгоды."""
+    typ = (r.get('project_type') or 'баня').lower()
     two = int(r.get('floors', 1)) == 2
-    hi = f"стены {_mm(r['H'])} / {_mm(r.get('H2') or r['H'])} м" if two else f"стены {_mm(r['H'])} м"
-    head = f"🏠 {typ} {_mm(r['L'])}×{_mm(r['W'])} м" + (' · 2 этажа' if two else '') + f' · {hi}'
-    wood = '🪵 бревно ' + DIAMETER_LABELS.get(r['D'], r['D'])
+    spec = [f"{typ} {_mm(r['L'])}×{_mm(r['W'])} м" + (', 2 этажа' if two else ''),
+            'бревно ' + DIAMETER_LABELS.get(r['D'], r['D'])]
     if r.get('cut_style') in CUT_STYLES:
-        wood += ' · рубка ' + CUT_STYLES[r['cut_style']]
-    extra = []
+        spec.append('рубка ' + CUT_STYLES[r['cut_style']])
     if r.get('ridge'):
-        extra.append('рубленые фронтоны')
-    if r.get('partitions'):
-        n = r.get('partition_count')
-        extra.append(f'{n} перегородк' + ('а' if n == 1 else 'и') if n else 'перегородки')
+        spec.append('рубленые фронтоны')
     if r.get('veranda_length'):
-        extra.append(f"веранда {_mm(r['veranda_length'])}×{_mm(r['veranda_width'])} м")
+        spec.append(f"веранда {_mm(r['veranda_length'])}×{_mm(r['veranda_width'])} м")
     elif r.get('overhang_length'):
-        extra.append('выносы')
-    if r.get('flat_crown'):
-        extra.append('первый венец в плоскость')
+        spec.append('выносы')
 
     def amt(a):
         return ('−' if a < 0 else '') + f'{abs(int(a)):,}'.replace(',', ' ') + ' ₽'
-    def lab(l):
-        l = str(l).strip()
-        return l.replace(' — ', ' (', 1) + ')' if ' — ' in l else l
-    rows = [(lab(l), int(a)) for l, a, *_ in items if int(a)]
+    groups = [('Сборка', 'Сборка', 0), ('Доставка', 'Доставка', 0), ('Кровельные работы', 'Кровельные работы', 0),
+              ('Пиломатериалы', 'Пиломатериалы', 0)]
+    sums, srub, other = {g[1]: 0 for g in groups}, 0, []
+    for l, a, *_ in items:
+        l, a = str(l).strip(), int(a)
+        if not a:
+            continue
+        key = next((name for pre, name, _ in groups if l.lower().startswith(pre.lower())), None)
+        if key:
+            sums[key] += a
+        elif l.lower().startswith(('скидка', 'дополнительно')) or a < 0:
+            other.append((l, a))
+        else:
+            srub += a
+    rows = [('Сруб', srub)] + [(n, sums[n]) for _, n, _ in groups if sums[n]] + other
     total = sum(a for _, a in rows)
-    labels = ' '.join(l.lower() for l, _ in rows)
-    lines = [f"{client_name.strip()}, здравствуйте! Это Громов Лес 🌲" if client_name.strip() else 'Здравствуйте! Это Громов Лес 🌲',
-             'Посчитали ваш сруб ручной рубки:', '', head, wood]
-    if extra:
-        lines.append('➕ ' + ' · '.join(extra))
-    lines += ['', '💰 Стоимость:'] + [f'• {l} — {amt(a)}' for l, a in rows] + [f'Итого: {amt(total)}']
+    hello = f"{client_name.strip()}, здравствуйте!" if client_name.strip() else 'Здравствуйте!'
+    lines = [f'{hello} Это Громов Лес 🌲', 'Ваш расчёт: ' + ', '.join(spec) + '.', '']
+    lines += [f'• {l} — {amt(a)}' for l, a in rows if a] + [f'Итого: {amt(total)}', '']
     if note.strip():
-        lines += ['', '📝 ' + note.strip()]
-    why = ['рубим сами, вручную, больше 20 лет', 'цену фиксируем в договоре',
-           'аванс всего 30 %, остаток — при получении сруба' + (', ' + ' и '.join(w for w, k in (('сборка', 'сборк'), ('крыша', 'кровел')) if k in labels) +
-            ' — после выполнения' if ('сборк' in labels or 'кровел' in labels) else ''),
-           'до отправки покажем ваш сруб на фото и видео']
-    lines += ['', '✅ Почему с нами спокойно:'] + [f'• {w}' for w in why]
-    lines.append('')
+        lines += ['📝 ' + note.strip(), '']
+    later = ' и '.join(w for w, k in (('сборка', 'Сборка'), ('крыша', 'Кровельные работы')) if sums[k])
+    lines.append('✅ Рубим вручную 20+ лет. Цена фиксируется в договоре. Аванс 30 %, остаток — при получении сруба'
+                 + (f', {later} — после выполнения.' if later else '.'))
     if model_url:
         lines.append(f'👀 Ваш сруб в 3D: {model_url}')
-    if valid_until:
-        lines.append(f'⏳ Цена действует до {valid_until}')
-    lines += ['Ответьте «Да» — забронируем срок изготовления и ответим на все вопросы.',
-              f'📞 {pdf_quote.PHONE}', f'Наши срубы: {pdf_quote.CHANNEL_URL}']
+    lines.append((f'⏳ Цена до {valid_until}. ' if valid_until else '') + 'Ответьте «Да» — забронируем срок.')
+    lines.append(f'📞 {pdf_quote.PHONE} · {pdf_quote.CHANNEL_URL}')
     return '\n'.join(lines)

@@ -100,6 +100,7 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
         'ceiling': f'{c(L)} × {c(W)} м' + (' × 2 этажа' if floors == 2 else ''),
     }
     parts = [{'key': k, 'name': n, 'm3': round(vol[k], 3), 'how': how[k], 'on': k not in off} for k, n in PARTS]
+    own_area, own_roof, own_lumber = _f(p.get('roof_area'), 0), _f(p.get('roof_sum'), 0), _f(p.get('lumber_sum'), 0)
     manual = _f(p.get('lumber_m3'), 0)
     if manual:
         m3, src = manual, 'указано вручную'
@@ -109,9 +110,11 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
             src += '; для 2 этажей проверьте объём'
     return {
         'ridge': round(h, 2), 'over': over, 'rate': int(rate), 'lumber_price': int(m3p),
-        'slope': round(slope, 2), 'length': round(length, 2), 'area': round(area, 2),
-        'roof_cost': int(round(area * rate)),
-        'parts': parts, 'm3': round(m3, 2), 'm3_src': src, 'lumber_cost': int(round(m3 * m3p)),
+        'slope': round(slope, 2), 'length': round(length, 2), 'calc_area': round(area, 2),
+        'area': round(own_area or area, 2), 'area_own': bool(own_area),
+        'roof_cost': int(own_roof or round((own_area or area) * rate)), 'roof_own': bool(own_roof),
+        'parts': parts, 'm3': round(m3, 2), 'm3_src': src,
+        'lumber_cost': int(own_lumber or round(m3 * m3p)), 'lumber_own': bool(own_lumber),
         'lumber_desc': 'для крыши, полов и потолков — ' + _m(round(m3, 2)) + ' м³',
     }
 

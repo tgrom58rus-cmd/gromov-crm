@@ -11,7 +11,7 @@
     if (e.target.closest('#tpl-copy')) { copy(tplText.value).then(function () { toast('Текст скопирован'); }); return; }
     var mk = e.target.closest('[data-mark]');
     if (mk) { markTouch(mk.dataset.mark, 'wrote', ''); return; }
-    var b = e.target.closest('.chip');
+    var b = e.target.closest('.chip:not([data-toggle])');
     if (b) {
       var form = b.closest('form');
       if (!form) return;
@@ -291,17 +291,21 @@
   var rows = (init.items || []).map(function (r) { return {label: r[0], amount: r[1], on: true, custom: !!r[2]}; });
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
                 'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
-                'roof_ridge', 'roof_over', 'roof_rate', 'lumber_price', 'lumber_m3'];
+                'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
-    roofData = R; var out = document.getElementById('roof-out'); if (!out || !R) return;
-    out.classList.remove('muted');
-    out.innerHTML = '<table class="roof-t"><tr><th colspan="3">Кровельные работы</th><th class="num">' + fmt(R.roof_cost) + '</th></tr>' +
-      '<tr><td></td><td colspan="3" class="muted small">конёк ' + fnum(R.ridge, 2) + ' м · свес ' + fnum(R.over, 2) + ' м · скат ' + fnum(R.slope, 2) +
-      ' м × длина ' + fnum(R.length, 2) + ' м × 2 = <b>' + fnum(R.area, 2) + ' м²</b> × ' + fnum(R.rate) + ' ₽</td></tr>' +
-      '<tr><th colspan="3">Пиломатериалы (крыша, полы, потолки)</th><th class="num">' + fmt(R.lumber_cost) + '</th></tr>' +
-      '<tr><td></td><td colspan="3" class="muted small"><b>' + fnum(R.m3, 2) + ' м³</b> (' + esc(R.m3_src) + ') × ' + fnum(R.lumber_price) + ' ₽</td></tr></table>';
+    roofData = R; var rr = document.getElementById('roof-r'), rl = document.getElementById('roof-l'); if (!rr || !R) return;
+    document.getElementById('roof-sum').textContent = fmt(R.roof_cost);
+    document.getElementById('lumber-sum').textContent = fmt(R.lumber_cost);
+    var area = R.area_own ? 'Площадь крыши (своя): <b>' + fnum(R.area, 2) + ' м²</b>'
+      : 'Площадь крыши = 2 ската × ' + fnum(R.slope, 2) + ' м × ' + fnum(R.length, 2) + ' м = <b>' + fnum(R.area, 2) + ' м²</b>' +
+        '<br><span>скат — от края свеса до конька (конёк ' + fnum(R.ridge, 2) + ' м, свес ' + fnum(R.over, 2) + ' м); длина — по коньку со свесами</span>';
+    rr.innerHTML = area + '<br>' + (R.roof_own ? 'Сумма указана вручную: <b>' + fmt(R.roof_cost) + '</b>'
+      : fnum(R.area, 2) + ' м² × ' + fnum(R.rate) + ' ₽ = <b>' + fmt(R.roof_cost) + '</b>');
+    rl.innerHTML = (R.lumber_own ? 'Сумма указана вручную: <b>' + fmt(R.lumber_cost) + '</b>'
+      : '<b>' + fnum(R.m3, 2) + ' м³</b> (' + esc(R.m3_src) + ') × ' + fnum(R.lumber_price) + ' ₽ = <b>' + fmt(R.lumber_cost) + '</b>');
+    rr.classList.remove('muted'); rl.classList.remove('muted');
     var changed = false;
     rows.forEach(function (r) {
       if (r.custom && r.label === ROOF && r.amount !== R.roof_cost) { r.amount = R.roof_cost; changed = true; }

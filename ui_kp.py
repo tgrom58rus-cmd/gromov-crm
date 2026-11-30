@@ -91,12 +91,20 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <button class="btn primary wide" id="make">Сформировать КП (PDF)</button>
 <p class="muted small">КП сохранится{" в карточке клиента" if client else ""} — его можно скачать снова или сделать копию с правками.</p></div></section>
 <section class="panel kp-roof"><header class="ph"><h2>Крыша и пиломатериалы</h2><span class="muted small">расчёт для нас — клиент его не видит</span></header><div class="pb">
-<div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами, м', '0.1', 'как фронтоны или 1,5')}{_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}
-{_num('roof_rate', p.get('roof_rate', ''), 'Кровельные работы, ₽/м²', '50', '1800')}{_num('lumber_price', p.get('lumber_price', ''), 'Пиломатериалы, ₽/м³', '500', '17500')}</div>
-<div class="fields">{_num('lumber_m3', p.get('lumber_m3', ''), 'Пиломатериалы, м³ (пусто — по таблице)', '0.01', 'по таблице')}</div>
-<div id="roof-out" class="roof-out muted">Появится после расчёта…</div>
-<div class="row"><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div>
-<p class="muted small">Кнопка добавляет строку в позиции КП (клиент увидит только название и сумму). Сумма строки обновляется при изменении размеров. Веранда и выносы в расчёт крыши не входят.</p>
+<div class="rb"><div class="rb-h"><b>Кровельные работы · двускатная крыша</b><b class="num" id="roof-sum">—</b></div>
+<div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами, м', '0.1', 'как фронтоны или 1,5')}</div>
+<div id="roof-r" class="rb-calc muted small">Появится после расчёта…</div>
+<div id="own-roof" class="fields own"{'' if any(p.get(k) for k in ('roof_over', 'roof_rate', 'roof_area', 'roof_sum')) else ' hidden'}>
+{_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}{_num('roof_rate', p.get('roof_rate', ''), 'Цена работ, ₽/м²', '50', '1800')}
+{_num('roof_area', p.get('roof_area', ''), 'Своя площадь крыши, м²', '0.1', 'по расчёту')}{_num('roof_sum', p.get('roof_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
+<div class="row"><button type="button" class="chip" data-toggle="own-roof">✎ Свои значения</button><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button></div></div>
+<div class="rb"><div class="rb-h"><b>Пиломатериалы · крыша, полы, потолки</b><b class="num" id="lumber-sum">—</b></div>
+<div id="roof-l" class="rb-calc muted small">Появится после расчёта…</div>
+<div id="own-lumber" class="fields own"{'' if any(p.get(k) for k in ('lumber_m3', 'lumber_price', 'lumber_sum')) else ' hidden'}>
+{_num('lumber_m3', p.get('lumber_m3', ''), 'Свой объём, м³', '0.01', 'по таблице')}{_num('lumber_price', p.get('lumber_price', ''), 'Цена, ₽/м³', '500', '17500')}
+{_num('lumber_sum', p.get('lumber_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
+<div class="row"><button type="button" class="chip" data-toggle="own-lumber">✎ Свои значения</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div></div>
+<p class="muted small">«В КП» добавляет строку в позиции (клиент увидит только название и сумму); при изменении размеров или своих значений сумма обновится. Пустое поле — по расчёту. Веранда и выносы в крышу не входят.</p>
 </div></section>
 {f'<section class="panel"><header class="ph"><h2>Последние КП</h2></header><div class="pb"><ul class="plain">{rec}</ul></div></section>' if rec else ''}
 </div></div></form>
