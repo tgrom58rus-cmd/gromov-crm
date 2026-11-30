@@ -130,7 +130,7 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("price", "Цена договора, ₽", v.get("price"), extra=' inputmode="numeric" id="ct-price"')}
 {_inp("advance", "Аванс, ₽", v.get("advance"), extra=' inputmode="numeric" id="ct-adv"')}
 <input type="hidden" name="srub_cost" value="{srub}">
-<div class="full muted small" id="ct-calc"></div>
+<div class="full" id="ct-calc"></div>
 {_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026")}
 {_inp("shipment", "Отгрузка / доставка", v.get("shipment"), ph="ориентировочно в мае 2027 г.")}
 {_inp("number", "Номер договора", v.get("number"))}
@@ -178,11 +178,19 @@ JS = r'''
     if(!adv.dataset.manual) adv.value=aa||'';
     var later=0; if(f.assembly.checked) items().forEach(function(i){ if(/^Сборка/.test(i[0])) later+=i[1]; });
     if(f.roof.checked) later+=n(rp.value);
-    var before=Math.max(0,n(price.value)-n(adv.value)-later);
-    info.innerHTML='Сруб: '+fmt(srub())+' · аванс 30 % = '+fmt(aa)+' · по расчёту итого '+fmt(t)
-      +(n(price.value)!==t?' · <b>цена изменена вручную</b> <a href="#" id="ct-reset">вернуть расчёт</a>':'')
-      +(adv.dataset.manual&&n(adv.value)!==aa?' · <b>аванс свой</b> <a href="#" id="ct-areset">30 %</a>':'')
-      +'<br>Остаток после получения сруба: '+fmt(before)+(later?' · после выполнения (сборка, кровельные работы): '+fmt(later):'');
+    var P=n(price.value), A=n(adv.value), rawBefore=P-A-later, before=Math.max(0,rawBefore), diff=P-t;
+    var ownP=P!==t, ownA=A!==aa;
+    function row(k,v,note){return '<tr><td>'+k+'</td><td class="num"><b>'+v+'</b></td><td class="muted">'+(note||'')+'</td></tr>';}
+    var h='<div class="ct-sum-h">В договор пойдёт:</div><table class="ct-sum">'
+      +row('Цена договора',fmt(P),ownP?'своя · по расчёту '+fmt(t)+' · <a href="#" id="ct-reset">вернуть расчёт</a>':'по расчёту')
+      +row('Аванс (п. 2.2)',fmt(A),ownA?'свой · 30 % от сруба было бы '+fmt(aa)+' · <a href="#" id="ct-areset">вернуть 30 %</a>':'30 % от сруба ('+fmt(srub())+')')
+      +row('Остаток после получения сруба (п. 2.3)',fmt(before),'цена − аванс'+(later?' − оплата после работ':''))
+      +(later?row('После выполнения работ (п. 2.4)',fmt(later),'сборка, кровельные работы — по актам'):'')
+      +'</table>';
+    if(diff<0) h+='<p class="warn">Цена меньше суммы позиций на '+fmt(-diff)+' — в п. 2.1 будет строка «Скидка — '+fmt(-diff)+'».</p>';
+    if(diff>0) h+='<p class="warn">Цена больше суммы позиций на '+fmt(diff)+' — в п. 2.1 будет строка «Прочие работы и материалы по соглашению Сторон». Лучше добавьте нужную строку в «Доп. работы».</p>';
+    if(rawBefore<0) h+='<p class="warn">Аванс больше, чем остаётся оплатить до работ ('+fmt(Math.max(0,P-later))+'). Уменьшите аванс или проверьте цену.</p>';
+    info.innerHTML=h;
     var r=document.getElementById('ct-reset'); if(r) r.onclick=function(ev){ev.preventDefault();delete price.dataset.manual;upd();};
     var a=document.getElementById('ct-areset'); if(a) a.onclick=function(ev){ev.preventDefault();delete adv.dataset.manual;upd();};
   }

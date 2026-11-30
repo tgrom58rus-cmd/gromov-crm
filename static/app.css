@@ -362,3 +362,10 @@ li.warn{margin-bottom:8px}
 .lp-row{display:flex;flex-wrap:wrap;gap:6px 16px;margin:2px 0 4px}.rb-calc s{color:#a39a88}
 
 .ct .tbl input.ct-item{width:110px;text-align:right;padding:4px 6px}
+
+.ct .ct-sum-h{font-weight:600;color:#24382b;margin:4px 0 4px}
+.ct table.ct-sum{width:100%;border-collapse:collapse;font-size:14px;color:#24382b}
+.ct table.ct-sum td{padding:5px 8px;border-bottom:1px solid #e6dccb;vertical-align:top}
+.ct table.ct-sum td.num{text-align:right;white-space:nowrap}
+.ct table.ct-sum td.muted{font-size:12.5px}
+.ct table.ct-sum tr:first-child td{border-top:1px solid #e6dccb}

@@ -13,6 +13,7 @@ build_docx(data, r=None, items=None) -> bytes
    с фото/видео и правило о явных недостатках (ст. 720 ГК).
 """
 import io
+import re
 from datetime import datetime
 
 from docx import Document
@@ -217,7 +218,7 @@ def _num(sec, items):
     """Нумерует пункты раздела: «5.1.», «5.2.»…; строки с отступом (а), б)…) не нумеруются."""
     out, i = [], 0
     for it in items:
-        if it.startswith('   '):
+        if it.startswith(('   ', '\x00')):
             out.append(it)
         else:
             i += 1
@@ -255,8 +256,9 @@ def clauses(d):
         later.append(f"сборку — {money(d['assembly_cost'])}")
     if roof and d['roof_price']:
         later.append(f"кровельные работы — {money(d['roof_price'])}")
-    s2 = [f"Цена Договора — {money(d['price'])}" + (f": {d['price_parts']}" if d['price_parts'] else '') +
-          '. Цена твёрдая и меняется только по соглашению Сторон.',
+    s2 = ([f"Цена Договора — {money(d['price'])}, в том числе:", '\x00PRICE',
+           '\x00CЦена твёрдая и меняется только по соглашению Сторон.'] if d['price_rows'] else
+          [f"Цена Договора — {money(d['price'])}. Цена твёрдая и меняется только по соглашению Сторон."]) + [
           f"Аванс — {money(d['advance'])}" + (' (30 % стоимости Сруба)' if d['srub_cost'] and
                                               d['advance'] == advance_for(d['srub_cost']) else '') +
           ' — в течение 3 банковских дней с даты подписания Договора; аванс идёт на закупку леса под заказ.',
@@ -268,6 +270,7 @@ def clauses(d):
     if later:
         s2.append('После выполнения работ Заказчик оплачивает ' + ' и '.join(later) + ' — в течение 3 дней с даты '
                   'подписания соответствующего акта (п. 6.3).')
+    s2.append('\x00PAY')
     s2.append('Оплата — на расчётный счёт Исполнителя или наличными; оплата считается произведённой в день поступления '
               'денег Исполнителю. Право собственности на Сруб переходит к Заказчику после оплаты по п. 2.3.')
     if dm == 'own':
@@ -455,7 +458,7 @@ def _russian(doc):
 def _p(doc, text='', size=10.5, bold=False, align=None, before=0, after=3, indent=None, italic=False, color=None):
     p = doc.add_paragraph()
     pf = p.paragraph_format
-    pf.space_before, pf.space_after, pf.line_spacing = Pt(before), Pt(after), 1.08
+    pf.space_before, pf.space_after, pf.line_spacing = Pt(before), Pt(after), 1.12
     if indent is not None:
         pf.left_indent = Cm(indent)
     if align:
@@ -465,6 +468,171 @@ def _p(doc, text='', size=10.5, bold=False, align=None, before=0, after=3, inden
     if text:
         _font(p.add_run(text), size, bold, color, italic)
     return p
+
+
+LINE = 'B07A3C'      # бронзовые линии
+SHADE = 'F3ECDF'     # бежевая заливка
+_MONEY = re.compile(r'\d{1,3}(?: \d{3})*(?: \([^()]*\) (?:рубль|рубля|рублей)| ₽)')
+_NUMBERED = re.compile(r'^(\d+(?:\.\d+)?\.)\s+(.*)$', re.S)
+
+
+def _rich(p, text, size=10.5, bold=False, color=None, italic=False):
+    """Текст абзаца; суммы денег — жирным, чтобы их было легко найти."""
+    pos = 0
+    for m in _MONEY.finditer(text):
+        if m.start() > pos:
+            _font(p.add_run(text[pos:m.start()]), size, bold, color, italic)
+        _font(p.add_run(m.group(0)), size, True, color, italic)
+        pos = m.end()
+    if pos < len(text):
+        _font(p.add_run(text[pos:]), size, bold, color, italic)
+
+
+def _pborder(p, side='bottom', color=LINE, sz=6, space=1):
+    ppr = p._p.get_or_add_pPr()
+    bdr = ppr.find(qn('w:pBdr'))
+    if bdr is None:
+        bdr = OxmlElement('w:pBdr'); ppr.append(bdr)
+    el = OxmlElement(f'w:{side}')
+    el.set(qn('w:val'), 'single'); el.set(qn('w:sz'), str(sz)); el.set(qn('w:space'), str(space)); el.set(qn('w:color'), color)
+    bdr.append(el)
+
+
+def _shade(cell, fill=SHADE):
+    tcpr = cell._tc.get_or_add_tcPr()
+    sh = OxmlElement('w:shd'); sh.set(qn('w:val'), 'clear'); sh.set(qn('w:color'), 'auto'); sh.set(qn('w:fill'), fill)
+    tcpr.append(sh)
+
+
+def _tbl_indent(table, cm):
+    ind = OxmlElement('w:tblInd'); ind.set(qn('w:w'), str(int(cm * 567))); ind.set(qn('w:type'), 'dxa')
+    table._tbl.tblPr.append(ind)
+
+
+def _no_split(table):
+    for row in table.rows:
+        trpr = row._tr.get_or_add_trPr()
+        trpr.append(OxmlElement('w:cantSplit'))
+
+
+def _heading(doc, title, before=10):
+    """Заголовок раздела: зелёный, с тонкой бронзовой линией, не отрывается от первого пункта."""
+    p = _p(doc, title.upper() if len(title) < 60 else title, 10.5, True, WD_ALIGN_PARAGRAPH.LEFT, before=before, after=4, color=GREEN)
+    p.paragraph_format.keep_with_next = True
+    _pborder(p, 'bottom', LINE, 4, 2)
+    return p
+
+
+def _clause(doc, text, after=3, indent=1.0, size=10.5):
+    """Пункт «2.1. …» — номер жирным на поле слева, текст ровной колонкой."""
+    m = _NUMBERED.match(text)
+    p = _p(doc, after=after)
+    pf = p.paragraph_format
+    pf.left_indent, pf.first_line_indent = Cm(indent), Cm(-indent)
+    pf.tab_stops.add_tab_stop(Cm(indent))
+    if m:
+        _font(p.add_run(m.group(1) + '\t'), size, True, GREEN)
+        _rich(p, m.group(2), size)
+    else:
+        _rich(p, text, size)
+    return p
+
+
+def _sub(doc, text, indent=1.0):
+    """Подпункт «а) …» внутри пункта."""
+    p = _p(doc, after=1)
+    pf = p.paragraph_format
+    pf.left_indent, pf.first_line_indent = Cm(indent + 0.6), Cm(-0.6)
+    pf.tab_stops.add_tab_stop(Cm(indent + 0.6))
+    m = re.match(r'^([а-я]\))\s+(.*)$', text, re.S)
+    if m:
+        _font(p.add_run(m.group(1) + '\t'), 10.5)
+        _rich(p, m.group(2))
+    else:
+        _rich(p, text)
+    return p
+
+
+def _cont(doc, text, indent=1.0):
+    """Продолжение пункта (после таблицы) — с тем же отступом."""
+    p = _p(doc, after=3)
+    p.paragraph_format.left_indent = Cm(indent)
+    _rich(p, text)
+    return p
+
+
+def _money_table(doc, rows, total=None, head=None, indent=1.0, widths=(11.0, 4.0)):
+    """Аккуратная таблица сумм: строки с тонкими линиями, итог в бежевой полосе."""
+    n = len(rows) + (1 if total else 0) + (1 if head else 0)
+    cols = len(widths)
+    t = doc.add_table(rows=n, cols=cols)
+    _borders(t, 'D8CBB5'); _tbl_indent(t, indent); _no_split(t)
+    i = 0
+    if head:
+        for j, h in enumerate(head):
+            _cell(t.rows[0].cells[j], h, True, 9.5, WD_ALIGN_PARAGRAPH.RIGHT if j == cols - 1 else None)
+            _shade(t.rows[0].cells[j])
+        i = 1
+    for r in rows:
+        for j, v in enumerate(r):
+            _cell(t.rows[i].cells[j], v, False, 10, WD_ALIGN_PARAGRAPH.RIGHT if j == cols - 1 else None)
+        i += 1
+    if total:
+        for j, v in enumerate(total):
+            _cell(t.rows[i].cells[j], v, True, 10, WD_ALIGN_PARAGRAPH.RIGHT if j == cols - 1 else None)
+            _shade(t.rows[i].cells[j])
+    _widths(t, widths)
+    _keep_rows(t)
+    gap = _p(doc, after=2); gap.paragraph_format.line_spacing = 0.6
+    return t
+
+
+def _widths(t, widths):
+    """Фиксированные ширины колонок (Word и LibreOffice)."""
+    t.autofit = False
+    grid = t._tbl.tblGrid
+    for j, gc in enumerate(grid.findall(qn('w:gridCol'))):
+        if j < len(widths):
+            gc.set(qn('w:w'), str(int(widths[j] * 567)))
+    for row in t.rows:
+        for j, w in enumerate(widths):
+            row.cells[j].width = Cm(w)
+    lay = OxmlElement('w:tblLayout'); lay.set(qn('w:type'), 'fixed'); t._tbl.tblPr.append(lay)
+
+
+def _keep_rows(t):
+    """Небольшая таблица не разрывается между страницами."""
+    for row in t.rows[:-1]:
+        for c in row.cells:
+            for p in c.paragraphs:
+                p.paragraph_format.keep_with_next = True
+
+
+def _price_table(doc, d):
+    rows = [(l, ('− ' + rub(abs(a))) if a < 0 else rub(a)) for l, a in d['price_rows']]
+    _money_table(doc, rows, ('Цена Договора', rub(d['price'])))
+
+
+def _pay_table(doc, d):
+    p = _p(doc, 'График платежей (сводно по пп. 2.2–2.4):', 10, True, WD_ALIGN_PARAGRAPH.LEFT, before=2, after=2)
+    p.paragraph_format.left_indent = Cm(1.0); p.paragraph_format.keep_with_next = True
+    rows = [(a, b, rub(c)) for a, b, c in d['pay_rows']]
+    _money_table(doc, rows, ('Итого', '', rub(sum(c for _, _, c in d['pay_rows']))),
+                 head=('Платёж', 'Срок', 'Сумма'), widths=(4.2, 7.8, 3.0))
+
+
+def _render_items(doc, d, items_):
+    for it in items_:
+        if it == '\x00PRICE':
+            _price_table(doc, d)
+        elif it == '\x00PAY':
+            _pay_table(doc, d)
+        elif it.startswith('\x00C'):
+            _cont(doc, it[2:])
+        elif it.startswith('   '):
+            _sub(doc, it.strip())
+        else:
+            _clause(doc, it)
 
 
 def _cell(cell, text, bold=False, size=10, align=None):
@@ -518,20 +686,25 @@ def _footer(doc, number):
 
 
 def _requisites(doc, d):
-    t = doc.add_table(rows=1, cols=2)
-    _no_borders(t)
+    t = doc.add_table(rows=3, cols=2)
+    _borders(t, 'D8CBB5'); _no_split(t)
     ex = (f"{EXECUTOR['full']}\nОГРНИП {EXECUTOR['ogrnip']}\nИНН {EXECUTOR['inn']}\nр/с {EXECUTOR['account']}\n"
           f"{EXECUTOR['bank']}\nБИК {EXECUTOR['bik']}\nк/с {EXECUTOR['corr']}\n{EXECUTOR['city']}\nтел. {EXECUTOR['phone']}")
     cu = (f"{d['fio']}\nдата рождения: {d['birth']}\nпаспорт {d['passport']}\nвыдан {d['passport_by']} {d['passport_date']}\n"
           f"адрес регистрации: {d['reg_addr']}\nтел. {d['phone']}")
-    _cell(t.rows[0].cells[0], 'Исполнитель:', True); _cell(t.rows[0].cells[1], 'Заказчик:', True)
-    for cell, txt in ((t.rows[0].cells[0], ex), (t.rows[0].cells[1], cu)):
-        for line in txt.split('\n'):
-            p = cell.add_paragraph(); p.paragraph_format.space_after = Pt(0)
+    for j, (head, txt, sign) in enumerate((('ИСПОЛНИТЕЛЬ', ex, EXECUTOR['sign']), ('ЗАКАЗЧИК', cu, d['fio_short']))):
+        h = t.rows[0].cells[j]
+        _cell(h, head, True); h.paragraphs[0].runs[0].font.color.rgb = GREEN; _shade(h)
+        c = t.rows[1].cells[j]; c.text = ''
+        for k, line in enumerate(txt.split('\n')):
+            p = c.paragraphs[0] if k == 0 else c.add_paragraph()
+            p.paragraph_format.space_after = Pt(0)
             _font(p.add_run(line), 10)
-        p = cell.add_paragraph(); p.paragraph_format.space_before = Pt(14)
-    _cell_sign(t.rows[0].cells[0], EXECUTOR['sign'])
-    _cell_sign(t.rows[0].cells[1], d['fio_short'])
+        sc = t.rows[2].cells[j]; sc.text = ''
+        p = sc.paragraphs[0]; p.paragraph_format.space_before = Pt(18); p.paragraph_format.space_after = Pt(2)
+        _font(p.add_run(f'____________________ / {sign}'), 10.5)
+    _widths(t, (8.5, 8.5))
+    _keep_rows(t)
 
 
 def _cell_sign(cell, name):
@@ -656,14 +829,28 @@ def prepare(data, items=None):
     d['raw'] = data
     d['assembly_cost'] = sum(int(x) for l, x in (items or []) if str(l).startswith('Сборка')) if d['assembly'] else 0
     d['before'] = max(0, d['price'] - d['advance'] - d['assembly_cost'] - (d['roof_price'] if d['roof'] else 0))
-    parts = []
+    rows = []
     for label, amount in (items or []):
         if not amount:
             continue
         if label.startswith('Доставка') and d['delivery_mode'] != 'own':
             continue
-        parts.append(f'{label[:1].lower() + label[1:]} — {rub(amount)}')
-    d['price_parts'] = '; '.join(parts)
+        rows.append((str(label), int(amount)))
+    # цена введена вручную и не равна сумме позиций — разница отдельной строкой, чтобы п. 2.1 сходился
+    diff = d['price'] - sum(a for _, a in rows)
+    if rows and d['price'] and diff:
+        rows.append(('Скидка' if diff < 0 else 'Прочие работы и материалы по соглашению Сторон', diff))
+    d['price_rows'] = rows
+    d['price_parts'] = '; '.join(f'{l[:1].lower() + l[1:]} — {rub(abs(a) if l.startswith("Скидка") else a)}' for l, a in rows)
+    # график платежей (сводно по пп. 2.2–2.4)
+    pay = [('Аванс', 'в течение 3 банковских дней с даты подписания Договора (п. 2.2)', d['advance']),
+           ('Остаток' + (' (кроме сумм по п. 2.4)' if d['assembly_cost'] or (d['roof'] and d['roof_price']) else ''),
+            'после получения Сруба, при подписании акта приёмки Сруба (п. 2.3)', d['before'])]
+    if d['assembly_cost']:
+        pay.append(('Сборка', 'в течение 3 дней с даты подписания акта сборки (п. 2.4)', d['assembly_cost']))
+    if d['roof'] and d['roof_price']:
+        pay.append(('Кровельные работы', 'в течение 3 дней с даты подписания акта кровельных работ (п. 2.4)', d['roof_price']))
+    d['pay_rows'] = pay
     fio = d['fio'].split()
     d['fio_short'] = (fio[0] + ' ' + ' '.join(x[0] + '.' for x in fio[1:3])) if fio else '________________'
     for k in ('fio', 'birth', 'passport', 'passport_by', 'passport_date', 'reg_addr', 'phone', 'obj_addr', 'deadline', 'shipment'):
@@ -688,6 +875,19 @@ def _new_doc():
     return doc
 
 
+def _title(doc, title, sub):
+    p = _p(doc, title, 15, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
+    p.paragraph_format.keep_with_next = True
+    p = _p(doc, sub, 11, False, WD_ALIGN_PARAGRAPH.CENTER, after=8, italic=True, color=RGBColor(0x5F, 0x55, 0x47))
+    _pborder(p, 'bottom', LINE, 8, 6)
+
+
+def _app_head(doc, ref, title):
+    _p(doc, ref, 9.5, align=WD_ALIGN_PARAGRAPH.RIGHT, italic=True, color=RGBColor(0x77, 0x6B, 0x5A))
+    p = _p(doc, title, 13, True, WD_ALIGN_PARAGRAPH.CENTER, before=6, after=8, color=GREEN)
+    _pborder(p, 'bottom', LINE, 6, 4)
+
+
 def build_docx(data, r=None, items=None, model_png=None, model_url=''):
     """Договор (.docx). model_png/model_url — 3D-модель Сруба: Приложение № 2 (ориентир для ручной рубки)."""
     items = all_items(data, items)
@@ -696,35 +896,32 @@ def build_docx(data, r=None, items=None, model_png=None, model_url=''):
     d['model'] = bool(model_png)
     doc = _new_doc()
     _footer(doc, d['number'])
-    _p(doc, f"ДОГОВОР ПОДРЯДА № {d['number']}", 14, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
-    _p(doc, 'на изготовление сруба ручной рубки', 11, False, WD_ALIGN_PARAGRAPH.CENTER, after=6)
+    _title(doc, f"ДОГОВОР ПОДРЯДА № {d['number']}", 'на изготовление сруба ручной рубки')
     t = doc.add_table(rows=1, cols=2); _no_borders(t)
     _cell(t.rows[0].cells[0], 'г. Никольск'); _cell(t.rows[0].cells[1], date_words(d['date']), align=WD_ALIGN_PARAGRAPH.RIGHT)
     _p(doc, after=2)
-    _p(doc, f"{EXECUTOR['full']} (ОГРНИП {EXECUTOR['ogrnip']}, ИНН {EXECUTOR['inn']}) (далее — Исполнитель) и гражданин(ка) "
-            f"РФ {d['fio']}, дата рождения {d['birth']}, паспорт {d['passport']}, выдан {d['passport_by']} "
-            f"{d['passport_date']}, адрес регистрации: {d['reg_addr']} (далее — Заказчик), вместе — Стороны, заключили "
-            'настоящий договор (далее — Договор).', after=4)
+    p = _p(doc, after=4)
+    for txt, b in ((EXECUTOR['full'], True), (f" (ОГРНИП {EXECUTOR['ogrnip']}, ИНН {EXECUTOR['inn']}) (далее — ", False),
+                   ('Исполнитель', True), (') и гражданин(ка) РФ ', False), (d['fio'], True),
+                   (f", дата рождения {d['birth']}, паспорт {d['passport']}, выдан {d['passport_by']} {d['passport_date']}, "
+                    f"адрес регистрации: {d['reg_addr']} (далее — ", False), ('Заказчик', True),
+                   ('), вместе — Стороны, заключили настоящий договор (далее — Договор).', False)):
+        _font(p.add_run(txt), 10.5, b)
     for title, items_ in clauses(d):
-        _p(doc, title, 11, True, WD_ALIGN_PARAGRAPH.LEFT, before=6, after=2, color=GREEN)
-        for it in items_:
-            if it.startswith('   '):
-                _p(doc, it.strip(), indent=0.6, after=1)
-            else:
-                _p(doc, it, after=2)
-    _p(doc, '10. Реквизиты и подписи сторон', 11, True, WD_ALIGN_PARAGRAPH.LEFT, before=8, after=4, color=GREEN)
+        _heading(doc, title)
+        _render_items(doc, d, items_)
+    _heading(doc, '10. Реквизиты и подписи сторон')
     _requisites(doc, d)
 
     # Приложение 1 — памятка
     _page_break(doc)
-    _p(doc, f"Приложение № 1 к договору № {d['number']} от {d['date']}", 9.5, align=WD_ALIGN_PARAGRAPH.RIGHT, italic=True)
-    _p(doc, 'ПАМЯТКА ПО ХРАНЕНИЮ И ЭКСПЛУАТАЦИИ СРУБА', 13, True, WD_ALIGN_PARAGRAPH.CENTER, before=6, after=6, color=GREEN)
+    _app_head(doc, f"Приложение № 1 к договору № {d['number']} от {d['date']}", 'ПАМЯТКА ПО ХРАНЕНИЮ И ЭКСПЛУАТАЦИИ СРУБА')
     _p(doc, 'Сруб сделан вручную из натурального бревна естественной влажности: после сборки он сохнет и даёт усадку, '
             'появляются трещины и щели между венцами, которые закрываются конопаткой. Это нормальные свойства дерева. '
             'Чтобы Сруб служил долго:', after=4)
     memo = ([MEMO_ROOF_FIRST] + MEMO[1:]) if d['roof'] else MEMO
     for i, m in enumerate(memo, 1):
-        _p(doc, f'{i}. {m}', indent=0.3, after=2)
+        _clause(doc, f'{i}. {m}', after=3, indent=0.7)
     _p(doc, 'За последствия нарушения Памятки Исполнитель не отвечает (разделы 5 и 7 Договора).' if d['roof'] else
             'Крыша в Договор не входит (раздел 5 Договора). За последствия отсутствия кровли и нарушения Памятки '
             'Исполнитель не отвечает.', bold=True, before=4, after=10)
@@ -734,8 +931,7 @@ def build_docx(data, r=None, items=None, model_png=None, model_url=''):
     # Приложение 2 — 3D-модель (ориентир)
     if model_png:
         _page_break(doc)
-        _p(doc, f"Приложение № 2 к договору № {d['number']} от {d['date']}", 9.5, align=WD_ALIGN_PARAGRAPH.RIGHT, italic=True)
-        _p(doc, '3D-МОДЕЛЬ СРУБА — ОРИЕНТИР ДЛЯ РУЧНОЙ РУБКИ', 13, True, WD_ALIGN_PARAGRAPH.CENTER, before=6, after=6, color=GREEN)
+        _app_head(doc, f"Приложение № 2 к договору № {d['number']} от {d['date']}", '3D-МОДЕЛЬ СРУБА — ОРИЕНТИР ДЛЯ РУЧНОЙ РУБКИ')
         pic = doc.add_paragraph(); pic.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pic.add_run().add_picture(io.BytesIO(model_png), width=Cm(16.5))
         if model_url:
@@ -780,8 +976,7 @@ def build_act_docx(data, kind='srub', r=None, act_date=''):
     kind = kind if kind in ACT_KINDS else 'srub'
     doc = _new_doc()
     ref = f"к договору подряда № {d['number']} от {date_words(d['date'])}"
-    _p(doc, ACT_KINDS[kind].upper(), 14, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
-    _p(doc, ref, 11, False, WD_ALIGN_PARAGRAPH.CENTER, after=8)
+    _title(doc, ACT_KINDS[kind].upper(), ref)
     t = doc.add_table(rows=1, cols=2); _no_borders(t)
     on_site = kind != 'srub' or d['delivery_mode'] == 'own'
     place = d['obj_addr'] if on_site and d['obj_addr'] != '________________' else 'г. Никольск'
@@ -823,14 +1018,14 @@ def build_act_docx(data, kind='srub', r=None, act_date=''):
         lines = [f"1. Исполнитель выполнил (поставил), а Заказчик принял дополнительные работы, материалы и услуги по "
                  f"договору подряда № {d['number']} от {d['date']} (далее — Договор):"]
     for line in lines:
-        _p(doc, line, after=5)
+        _clause(doc, line, after=5, indent=0.7)
     if kind == 'extras':
-        t = doc.add_table(rows=len(d['extras']), cols=3); _borders(t)
+        t = doc.add_table(rows=len(d['extras']), cols=3); _borders(t, 'D8CBB5'); _tbl_indent(t, 0.7)
         for i, x in enumerate(d['extras']):
             _cell(t.rows[i].cells[0], x['name'], True); _cell(t.rows[i].cells[1], x['desc'] or '—')
             _cell(t.rows[i].cells[2], rub(x['price']) if x['price'] else 'входит в цену', align=WD_ALIGN_PARAGRAPH.RIGHT)
-        _p(doc, '2. Работы выполнены, материалы поставлены в объёме, указанном в п. 1.3 Договора.',
-           before=6, after=5)
+        _p(doc, after=2)
+        _clause(doc, '2. Работы выполнены, материалы поставлены в объёме, указанном в п. 1.3 Договора.', after=5, indent=0.7)
     _p(doc, 'Акт составлен в двух экземплярах, по одному для каждой Стороны.', before=4)
     _p(doc, before=12)
     _signs(doc, d)
