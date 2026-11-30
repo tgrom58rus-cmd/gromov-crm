@@ -183,6 +183,30 @@
     }, 3000);
     setTimeout(function () { clearInterval(tgPoll); var w = document.getElementById('tg-wait'); if (w) w.textContent = 'Если бот не ответил — обновите страницу и отправьте код ещё раз.'; }, 600000);
   }
+  // клиент с Авито: разбор вставленной переписки
+  var avChat = document.getElementById('av-chat');
+  if (avChat) {
+    var avT = null, touched = {};
+    ['name', 'phone', 'object', 'city', 'link'].forEach(function (k) {
+      var el = document.getElementById('av-' + k);
+      el.addEventListener('input', function () { touched[k] = true; el.classList.remove('filled'); });
+    });
+    var run = function () {
+      fetch('/ui/avito-parse', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': csrf},
+        body: JSON.stringify({text: avChat.value})}).then(function (r) { return r.json(); }).then(function (p) {
+        var map = {name: p.name, phone: p.phone, object: p.object, city: p.city, link: p.chat_link || p.ad_link}, found = [];
+        Object.keys(map).forEach(function (k) {
+          var el = document.getElementById('av-' + k);
+          if (touched[k]) return;
+          el.value = map[k] || ''; el.classList.toggle('filled', !!map[k]);
+          if (map[k]) found.push({name: 'имя', phone: 'телефон', object: 'объект', city: 'город', link: 'ссылку'}[k]);
+        });
+        document.getElementById('av-found').textContent = avChat.value.trim() ?
+          (found.length ? '✓ Нашли: ' + found.join(', ') + '. Проверьте поля.' : 'Данные не распознаны — заполните поля вручную.') : '';
+      }).catch(function () {});
+    };
+    avChat.addEventListener('input', function () { clearTimeout(avT); avT = setTimeout(run, 350); });
+  }
   // flash-сообщение исчезает, параметр ok убираем из адреса
   var f = document.querySelector('.flash');
   if (f) {

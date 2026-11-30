@@ -293,3 +293,13 @@ li.warn{margin-bottom:8px}
 @media (max-width:900px){.tg-link{grid-template-columns:1fr}.tg-qr{display:none}}
 .tg-step>div{display:block;padding-top:3px}.tg-step .btn{margin:8px 0 4px}.tg-step .muted.small{display:block}.tg-code{display:inline-block;margin-top:8px}
 .tg-code{display:table}
+/* Авито */
+.btn.avito{background:#e8f4ee;border-color:#9fd0b6;color:#155c3b}.btn.avito:hover{background:#d6ede1;border-color:#1e6b4a}
+.z-avito{border-color:#9fd0b6}.z-avito .ph{background:#e8f4ee;border-color:#b6dcc8}.z-avito .pi{background:#1e8a5a;font-weight:700}
+.av-steps{margin:0 0 12px;padding-left:20px;color:#4e4a40;font-size:14px}.av-steps li{margin-bottom:4px}
+#av-chat{min-height:300px;font-size:14px;line-height:1.45}
+.av .fields input.filled{background:#f1f8ec;border-color:#9fb88a}
+.av-due{margin-top:8px;max-width:260px}
+.ev-avito .ev-i{background:#1e8a5a;color:#fff;font-weight:700}.ev-avito .ev-c{background:#f0f8f3;border-color:#b6dcc8}
+.ev-avito .ev-t{max-height:260px;overflow:auto}
+.toolbar .btn.avito{margin-left:auto}.toolbar h1+.btn.avito{margin-left:auto}

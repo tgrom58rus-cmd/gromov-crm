@@ -65,7 +65,7 @@ def init():
         if 'user_id' not in cols:
             c.execute('ALTER TABLE quotes ADD COLUMN user_id INTEGER')
         ccols = {r[1] for r in c.execute('PRAGMA table_info(clients)')}
-        for col, ddl in (('max_link', "TEXT DEFAULT ''"), ('last_lead', 'REAL'), ('leads', 'INTEGER DEFAULT 0'), ('last_touch', 'REAL')):
+        for col, ddl in (('max_link', "TEXT DEFAULT ''"), ('avito_link', "TEXT DEFAULT ''"), ('last_lead', 'REAL'), ('leads', 'INTEGER DEFAULT 0'), ('last_touch', 'REAL')):
             if col not in ccols:
                 c.execute(f'ALTER TABLE clients ADD COLUMN {col} {ddl}')
         login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
@@ -271,8 +271,25 @@ def find_by_phone(phone):
         return c.execute("SELECT * FROM clients WHERE phone_norm=? ORDER BY stage IN ('won','lost'), updated DESC LIMIT 1", (p,)).fetchone()
 
 
+def find_by_avito(link):
+    link = (link or '').strip().split('?')[0].rstrip('/')
+    if len(link) < 25:
+        return None
+    with conn() as c:
+        return c.execute("SELECT * FROM clients WHERE avito_link<>'' AND rtrim(avito_link,'/')=? ORDER BY updated DESC LIMIT 1", (link,)).fetchone()
+
+
+def add_avito_lead(cid, user_id, chat_text, is_new):
+    """Обращение с Авито: переписка в историю, счётчик обращений, «последняя заявка»."""
+    with conn() as c:
+        head = 'Заявка · Авито' if is_new else '🔁 Повторное обращение · Авито'
+        text = chat_text.strip()
+        event(c, cid, user_id, 'avito', head + (':\n' + text[:4000] if text else ''))
+        c.execute('UPDATE clients SET last_lead=?, leads=COALESCE(leads,0)+1, updated=? WHERE id=?', (now(), now(), cid))
+
+
 def update_client(cid, user_id, **fields):
-    allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason', 'max_link'}
+    allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason', 'max_link', 'avito_link'}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return

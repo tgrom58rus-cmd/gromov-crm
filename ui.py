@@ -20,8 +20,8 @@ STAGE_COLORS = {'new': '#b07a3c', 'contacted': '#8a8f4a', 'discuss': '#6f8a52', 
                 'contract': '#2f5f4a', 'production': '#5a4a32', 'delivery': '#7a5a2f', 'won': '#3f7a3a', 'lost': '#a2583f'}
 
 KIND_LABELS = [('all', 'Всё'), ('note', 'Заметки'), ('touch', 'Связь'), ('quote', 'КП'), ('stage', 'Этапы'), ('task', 'Задачи')]
-KIND_GROUP = {'note': 'note', 'touch': 'touch', 'lead': 'touch', 'quote': 'quote', 'stage': 'stage', 'task': 'task', 'task_done': 'task'}
-KIND_ICON = {'note': '✎', 'touch': '✉', 'lead': '★', 'quote': '₽', 'stage': '➜', 'task': '⏰', 'task_done': '✓', 'system': '•'}
+KIND_GROUP = {'note': 'note', 'touch': 'touch', 'lead': 'touch', 'avito': 'touch', 'quote': 'quote', 'stage': 'stage', 'task': 'task', 'task_done': 'task'}
+KIND_ICON = {'note': '✎', 'touch': '✉', 'lead': '★', 'avito': 'А', 'quote': '₽', 'stage': '➜', 'task': '⏰', 'task_done': '✓', 'system': '•'}
 
 
 def initials(name):
@@ -87,8 +87,8 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=21"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=21"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=22"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=22"></script></body></html>'''
 
 
 def login_page(error=''):
@@ -154,7 +154,7 @@ def board_page(cols, users, args, user=None, summary=None, **kw):
     mine_on = owner == me_id and me_id
     reset = '<a class="link-reset" href="/">Сбросить</a>' if (q or owner or source) else ''
     body = f'''<div class="toolbar"><h1>Воронка продаж</h1>
-<a class="btn primary" href="/clients/new">+ Новый клиент</a></div>
+<a class="btn avito" href="/clients/avito">+ Клиент с Авито</a><a class="btn primary" href="/clients/new">+ Новый клиент</a></div>
 {kpis}
 <form class="filters" method="get"><input type="search" name="q" value="{e(q)}" placeholder="Имя, телефон, город, объект…">
 <a class="chip{" on" if mine_on else ""}" href="{"/" if mine_on else "/?owner=" + me_id}">Мои клиенты</a>
@@ -308,7 +308,9 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
     touch_btns = ''.join(
         f'<button form="touch-form" name="kind" value="{k}" class="tb tb-{k}">{e(v)}</button>'
         for k, v in db.TOUCHES.items())
-    comm_body = f'''<div class="comm-main">{max_button(phone, max_link, "btn max big", "Написать в MAX", cid)}
+    avito_link = col(cl, 'avito_link', '')
+    avito_btn = (f'<a class="btn big avito" href="{e(avito_link)}" target="_blank" rel="noopener">Чат на Авито ↗</a>' if avito_link else '')
+    comm_body = f'''<div class="comm-main">{max_button(phone, max_link, "btn max big", "Написать в MAX", cid)}{avito_btn}
 <button type="button" class="btn big" data-open="tpl-dlg">📝 Шаблоны сообщений</button>
 <a class="btn big" href="/kp?client={cid}">₽ Сделать КП</a></div>
 <div class="comm-last">{contact_line}</div>
@@ -354,7 +356,8 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
         return f'<div class="kv"><span>{label}</span><b>{value}</b></div>'
     phone_v = f'<button type="button" class="copy" data-copy="{e(phone)}" title="Скопировать">{e(phone)} ⧉</button>' if phone else '—'
     max_v = f'<a href="{e(max_link)}" target="_blank" rel="noopener">профиль в MAX</a>' if max_link else '<span class="muted">не указан</span>'
-    info_rows = (info('Телефон', phone_v) + info('MAX', max_v) + info('Объект', e(cl['object']) or '—') + info('Город', e(cl['city']) or '—')
+    avito_v = info('Авито', f'<a href="{e(avito_link)}" target="_blank" rel="noopener">открыть чат / объявление ↗</a>') if avito_link else ''
+    info_rows = (info('Телефон', phone_v) + info('MAX', max_v) + avito_v + info('Объект', e(cl['object']) or '—') + info('Город', e(cl['city']) or '—')
                  + info('Сумма сделки', db.rub(cl['amount']) if cl['amount'] else '—')
                  + info('Ответственный', e(owner_name or 'не назначен')) + info('Откуда пришёл', e(db.SOURCES.get(cl['source'], 'Другое')))
                  + (info('Комментарий', e(cl['comment'])) if cl['comment'] else ''))
@@ -370,6 +373,7 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
 <label>Ответственный<select name="owner_id">{owner_opts}</select></label>
 <label>Откуда пришёл<select name="source">{src_opts}</select></label>
 <label class="full">Ссылка на профиль MAX клиента (если прислал)<input name="max_link" value="{e(max_link or "")}" placeholder="https://max.ru/u/…" maxlength="300"></label>
+<label class="full">Ссылка на чат или объявление Авито<input name="avito_link" value="{e(avito_link or "")}" placeholder="https://www.avito.ru/…" maxlength="400"></label>
 <label class="full">Комментарий<textarea name="comment" rows="3" maxlength="2000">{e(cl["comment"])}</textarea></label>
 <div class="full row"><button class="btn primary">Сохранить</button><button type="button" class="btn" data-toggle="edit-box">Отмена</button></div></form>'''
     about = panel('О клиенте', f'<div class="kvs" id="info-box">{info_rows}</div>{edit}', '👤',
@@ -409,11 +413,40 @@ def new_client_page(users, me, csrf, error='', **kw):
 <label class="full">Комментарий<textarea name="comment" rows="3" placeholder="Что спрашивал, ссылка на объявление…" maxlength="2000"></textarea></label>
 <label class="full check-row"><input type="checkbox" name="task" checked> Поставить задачу «Связаться с клиентом» через час</label>
 <button class="btn primary">Добавить клиента</button></form>'''
-    body = (f'<a class="back" href="/">← Воронка</a><h1>Новый клиент</h1>'
+    body = (f'<a class="back" href="/">← Воронка</a><div class="toolbar"><h1>Новый клиент</h1>'
+            '<a class="btn avito" href="/clients/avito">Клиент с Авито — вставить переписку →</a></div>'
             '<p class="hint">Например, клиент написал на Авито или в MAX. Заявки с сайта и ботов попадают сюда сами. '
             'Если клиент с таким телефоном уже есть — откроем его карточку, дубля не будет.</p>'
             f'{err}<div class="narrow">{panel("Данные клиента", form, "👤")}</div>')
     return page('Новый клиент', body, active='new', csrf=csrf, user=me, **kw)
+
+
+def avito_page(users, me, csrf, **kw):
+    owner_opts = ''.join(f'<option value="{u["id"]}"{" selected" if u["id"] == me["id"] else ""}>{e(u["name"])}</option>' for u in users)
+    times = quick_times()
+    soon = (datetime.now(db.MSK) + timedelta(minutes=15)).strftime('%Y-%m-%dT%H:%M')
+    chips = [('Через 15 мин', soon)] + times[:3]
+    btns = ''.join(f'<button type="button" class="chip{" on" if i == 0 else ""}" data-when="{v}">{e(lab)}</button>' for i, (lab, v) in enumerate(chips))
+    left = '''<ol class="av-steps"><li>Откройте чат с клиентом на Авито (на компьютере — avito.ru → «Сообщения»).</li>
+<li>Выделите переписку мышкой (или <b>Ctrl+A</b>) и скопируйте — <b>Ctrl+C</b>. С телефона: зажмите сообщение → «Копировать».</li>
+<li>Вставьте сюда — поля «Проверьте и сохраните» заполнятся сами. Проверьте их и нажмите «Сохранить клиента».</li></ol>
+<textarea name="chat" id="av-chat" form="av-form" rows="16" placeholder="Вставьте сюда переписку с Авито…&#10;&#10;Можно и без переписки — просто заполните поля вручную." maxlength="20000"></textarea>
+<p class="muted small" id="av-found"></p>'''
+    right = f'''<form method="post" action="/clients/avito" class="fields" id="av-form">{hidden(csrf)}
+<label>Имя<input name="name" id="av-name" maxlength="80" placeholder="Как подписан на Авито"></label>
+<label>Телефон<input name="phone" id="av-phone" maxlength="30" inputmode="tel" placeholder="если клиент написал"></label>
+<label class="full">Объект<input name="object" id="av-object" maxlength="200" placeholder="Баня 6×4…"></label>
+<label>Город<input name="city" id="av-city" maxlength="80"></label>
+<label>Ответственный<select name="owner_id">{owner_opts}</select></label>
+<label class="full">Ссылка на чат или объявление Авито<input name="avito_link" id="av-link" maxlength="400" placeholder="https://www.avito.ru/… (скопируйте из адресной строки)"></label>
+<label class="full">Комментарий<textarea name="comment" rows="2" maxlength="2000" placeholder="Что важно клиенту…"></textarea></label>
+<label class="full check-row"><input type="checkbox" name="task" checked> Напомнить в Telegram ответить клиенту</label>
+<div class="full"><div class="chips">{btns}</div><input type="datetime-local" name="due" value="{soon}" class="av-due"></div>
+<button class="btn primary big">Сохранить клиента</button></form>
+<p class="muted small">Если клиент с таким телефоном или ссылкой уже есть — переписка добавится в его карточку, дубля не будет.</p>'''
+    body = ('<a class="back" href="/">← Воронка</a><h1>Клиент с Авито</h1>'
+            f'<div class="grid2 av">{panel("1. Вставьте переписку", left, "А", "", "z-avito")}{panel("2. Проверьте и сохраните", right, "✓", "", "z-comm")}</div>')
+    return page('Клиент с Авито', body, active='new', csrf=csrf, user=me, **kw)
 
 
 def tasks_page(rows, users, me, csrf, scope, **kw):

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+import avito
 import db
 import tgbot
 import ui
@@ -140,7 +141,8 @@ async def client_edit(request):
                      owner_id=int(owner) if owner else None, source=d.get('source') if d.get('source') in db.SOURCES else 'other',
                      amount=to_int(d.get('amount')), city=d.get('city', '').strip()[:80], object=d.get('object', '').strip()[:200],
                      comment=d.get('comment', '').strip()[:2000],
-                     max_link=(lambda v: v if v.startswith(('https://max.ru/', 'https://web.max.ru/')) else '')(d.get('max_link', '').strip()[:300]))
+                     max_link=(lambda v: v if v.startswith(('https://max.ru/', 'https://web.max.ru/')) else '')(d.get('max_link', '').strip()[:300]),
+                     avito_link=_avito_link(d.get('avito_link')))
     back(f'/c/{cid}', 'Сохранено')
 
 
@@ -239,6 +241,52 @@ async def new_post(request):
     if d.get('task'):
         db.add_task(cid, owner, 'Связаться с клиентом', db.now() + 3600, me['id'])
     back(f'/c/{cid}', 'Клиент добавлен')
+
+
+def _avito_link(v):
+    v = (v or '').strip()[:400]
+    return v.split('?')[0] if v.startswith(('https://www.avito.ru/', 'https://avito.ru/', 'https://m.avito.ru/')) else ''
+
+
+async def avito_get(request):
+    return html(ui.avito_page(db.users(), request['user'], **kw(request)))
+
+
+async def avito_parse(request):
+    body = await request.json()
+    return web.json_response(avito.parse(str(body.get('text', ''))))
+
+
+async def avito_post(request):
+    d = await request.post()
+    me = request['user']
+    chat = d.get('chat', '').strip()[:20000]
+    parsed = avito.parse(chat)
+    name = d.get('name', '').strip()[:80] or parsed['name'] or 'Клиент с Авито'
+    phone = d.get('phone', '').strip()[:30]
+    link = _avito_link(d.get('avito_link')) or parsed['chat_link'] or parsed['ad_link']
+    obj, city = d.get('object', '').strip()[:200], d.get('city', '').strip()[:80]
+    owner = int(d['owner_id']) if d.get('owner_id', '').isdigit() else me['id']
+    due = db.parse_local(d.get('due', '')) if d.get('task') else None
+    dup = (db.find_by_phone(phone) if phone else None) or (db.find_by_avito(link) if link else None)
+    if dup:
+        cid = dup['id']
+        db.add_avito_lead(cid, me['id'], chat, False)
+        fill = {k: v for k, v in (('phone', phone), ('object', obj), ('city', city), ('avito_link', link)) if v and not dup[k]}
+        if fill:
+            db.update_client(cid, me['id'], **fill)
+        if dup['stage'] == 'lost':
+            db.set_stage(cid, 'new', me['id'])
+        if due and not db.client_tasks(cid):
+            db.add_task(cid, dup['owner_id'] or owner, 'Ответить клиенту на Авито', due, me['id'])
+        back(f'/c/{cid}', 'Этот клиент уже был в CRM — добавили переписку в его карточку')
+    cid = db.create_client(name, phone, 'avito', me['id'], owner, city, obj, d.get('comment', '').strip()[:2000])
+    if link:
+        db.update_client(cid, me['id'], avito_link=link)
+    db.add_avito_lead(cid, me['id'], chat, True)
+    if due:
+        db.add_task(cid, owner, 'Ответить клиенту на Авито', due, me['id'])
+    back(f'/c/{cid}', 'Клиент с Авито добавлен' + (' — напомним ответить в Telegram' if due else ''))
 
 
 async def tasks(request):
@@ -479,6 +527,7 @@ def make_app():
     r.add_post('/ui/stage/{id:\\d+}', api_stage)
     r.add_post('/t/{id:\\d+}/done', task_done)
     r.add_get('/clients/new', new_get); r.add_post('/clients/new', new_post)
+    r.add_get('/clients/avito', avito_get); r.add_post('/clients/avito', avito_post); r.add_post('/ui/avito-parse', avito_parse)
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
