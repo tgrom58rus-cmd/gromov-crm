@@ -468,7 +468,13 @@ def ingest_lead(p):
         if existing['stage'] == 'lost':
             set_stage(cid, 'new', None)
     if q:
-        add_quote(cid, str(q.get('number') or ''), q.get('total') or 0, str(q.get('summary') or ''), source)
+        payload = None
+        if isinstance(q.get('params'), dict) and isinstance(q.get('items'), list):
+            # расчёт клиента можно открыть в «КП», поправить и отправить
+            payload = {'params': {str(k): str(v) for k, v in q['params'].items()},
+                       'items': [[str(i[0])[:90], int(i[1]), 0] for i in q['items'] if isinstance(i, (list, tuple)) and len(i) >= 2],
+                       'note': '', 'client_name': name}
+        add_quote(cid, str(q.get('number') or ''), q.get('total') or 0, str(q.get('summary') or ''), source, payload)
     return cid, is_new
 
 

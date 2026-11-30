@@ -168,9 +168,9 @@ async def call_later(cb: CallbackQuery):
     cid = int(cid)
     db.take_client(cid, u['id'])
     due = when(code)
-    db.add_task(cid, u['id'], 'Перезвонить', due, u['id'])
+    db.add_task(cid, u['id'], 'Написать клиенту', due, u['id'])
     await cb.answer('Напомню')
-    await strip(cb, f'⏰ {u["name"]}: перезвонить {db.fmt_dt(due)}')
+    await strip(cb, f'⏰ {u["name"]}: написать клиенту {db.fmt_dt(due)}')
 
 
 @dp.callback_query(F.data.startswith('done:'))

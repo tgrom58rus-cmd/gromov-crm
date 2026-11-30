@@ -235,7 +235,7 @@ def new_client_page(users, me, csrf, error='', **kw):
     src_opts = ''.join(f'<option value="{k}"{" selected" if k == "avito" else ""}>{e(v)}</option>' for k, v in db.SOURCES.items() if k not in ('site', 'telegram', 'max'))
     owner_opts = ''.join(f'<option value="{u["id"]}"{" selected" if u["id"] == me["id"] else ""}>{e(u["name"])}</option>' for u in users)
     body = f'''<a class="back" href="/">← Воронка</a><h1>Новый клиент</h1>
-<p class="hint">Например, клиент написал на Авито или позвонил. Заявки с сайта и ботов попадают сюда сами.</p>
+<p class="hint">Например, клиент написал на Авито или в MAX. Заявки с сайта и ботов попадают сюда сами.</p>
 {f'<div class="err">{e(error)}</div>' if error else ''}
 <section class="panel narrow"><form method="post" action="/clients/new" class="fields"><input type="hidden" name="csrf" value="{csrf}">
 <label>Имя<input name="name" required maxlength="80" autofocus></label>
