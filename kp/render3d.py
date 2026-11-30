@@ -446,7 +446,7 @@ def png(S, width=1200, height=800, labels=True, title=True):
     return _cached(to_query(S), int(width), int(height), bool(labels), bool(title))
 
 
-DEFAULT_SITE = 'https://bana-1-timmm.mia0.amvera.tech'
+DEFAULT_SITE = 'https://xn--b1abhxdlbnp.xn--p1ai'     # громовлес.рф (старый адрес bana-1-timmm.mia0.amvera.tech тоже работает)
 
 
 def site_url():
@@ -457,6 +457,17 @@ def site_url():
 def model_url(r):
     """Ссылка «посмотреть свой сруб в 3D» по результату расчёта."""
     return site_url() + '/model?' + to_query(from_result(r))
+
+
+def pretty_url(url):
+    """Ссылка для чтения человеком: громовлес.рф кириллицей вместо xn--… (для текста КП и договора)."""
+    try:
+        from urllib.parse import urlsplit, urlunsplit
+        p = urlsplit(url)
+        host = '.'.join(x.encode('ascii').decode('idna') if x.startswith('xn--') else x for x in p.hostname.split('.'))
+        return urlunsplit((p.scheme, host + (f':{p.port}' if p.port else ''), p.path, p.query, p.fragment))
+    except Exception:
+        return url
 
 
 def result_png(r, width=1200, height=800):

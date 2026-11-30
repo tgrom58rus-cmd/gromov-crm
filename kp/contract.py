@@ -723,7 +723,8 @@ def build_docx(data, r=None, items=None, model_png=None, model_url=''):
         pic = doc.add_paragraph(); pic.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pic.add_run().add_picture(io.BytesIO(model_png), width=Cm(16.5))
         if model_url:
-            _p(doc, f'Модель онлайн: {model_url}', 9, align=WD_ALIGN_PARAGRAPH.CENTER, after=6)
+            from kp.render3d import pretty_url
+            _p(doc, f'Модель онлайн: {pretty_url(model_url)}', 9, align=WD_ALIGN_PARAGRAPH.CENTER, after=6)
         _p(doc, f"Параметры Сруба — п. 1.2 Договора: {d['spec']}.", after=4)
         _p(doc, 'Модель — пример и ориентир внешнего вида. Сруб рубится вручную из натурального бревна, поэтому форма, '
                 'диаметр и рисунок отдельных брёвен, вид и длина выпусков, цвет древесины могут отличаться от модели и '

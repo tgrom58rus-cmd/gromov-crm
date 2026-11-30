@@ -117,10 +117,11 @@ def _model_block(model_q):
         return ''
     from kp import render3d
     url = render3d.site_url() + '/model?' + model_q
+    nice = render3d.pretty_url(url)
     return (f'<section class="panel kp-3d"><header class="ph"><h2>3D-модель</h2><a class="muted small" href="{e(url)}" target="_blank" rel="noopener">открыть ↗</a></header><div class="pb">'
             f'<div class="kp-3d-img"><img src="/kp/model.png?{e(model_q)}" alt="3D-модель сруба" loading="lazy"></div>'
-            f'<label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен<div class="kp-link"><input readonly value="{e(url)}" onclick="this.select()">'
-            f'<button type="button" class="btn" data-copy="{e(url)}">Копировать</button></div></label></div></section>')
+            f'<label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен<div class="kp-link"><input readonly value="{e(nice)}" onclick="this.select()">'
+            f'<button type="button" class="btn" data-copy="{e(nice)}">Копировать</button></div></label></div></section>')
 
 
 def _text_block(text):

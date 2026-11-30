@@ -149,7 +149,8 @@ def client_text(r, items, client_name='', valid_until='', model_url='', note='')
     lines.append('✅ Рубим вручную 20+ лет. Цена фиксируется в договоре. Аванс 30 %, остаток — при получении сруба'
                  + (f', {later} — после выполнения.' if later else '.'))
     if model_url:
-        lines.append(f'👀 Ваш сруб в 3D: {model_url}')
+        from kp.render3d import pretty_url
+        lines.append(f'👀 Ваш сруб в 3D: {pretty_url(model_url)}')
     lines.append((f'⏳ Цена до {valid_until}. ' if valid_until else '') + 'Ответьте «Да» — забронируем срок.')
     lines.append(f'📞 {pdf_quote.PHONE} · {pdf_quote.CHANNEL_URL}')
     return '\n'.join(lines)
