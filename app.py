@@ -134,7 +134,8 @@ async def client_edit(request):
     db.update_client(cid, request['user']['id'], name=d.get('name', '').strip()[:80] or 'Без имени', phone=d.get('phone', '').strip()[:30],
                      owner_id=int(owner) if owner else None, source=d.get('source') if d.get('source') in db.SOURCES else 'other',
                      amount=to_int(d.get('amount')), city=d.get('city', '').strip()[:80], object=d.get('object', '').strip()[:200],
-                     comment=d.get('comment', '').strip()[:2000])
+                     comment=d.get('comment', '').strip()[:2000],
+                     max_link=(lambda v: v if v.startswith(('https://max.ru/', 'https://web.max.ru/')) else '')(d.get('max_link', '').strip()[:300]))
     back(f'/c/{cid}', 'Сохранено')
 
 

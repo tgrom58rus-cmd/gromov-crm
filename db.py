@@ -64,6 +64,8 @@ def init():
             c.execute('ALTER TABLE quotes ADD COLUMN payload TEXT')
         if 'user_id' not in cols:
             c.execute('ALTER TABLE quotes ADD COLUMN user_id INTEGER')
+        if 'max_link' not in {r[1] for r in c.execute('PRAGMA table_info(clients)')}:
+            c.execute("ALTER TABLE clients ADD COLUMN max_link TEXT DEFAULT ''")
         login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
         password = os.getenv('CRM_ADMIN_PASSWORD', '')
         name = os.getenv('CRM_ADMIN_NAME', '').strip()
@@ -253,7 +255,7 @@ def find_by_phone(phone):
 
 
 def update_client(cid, user_id, **fields):
-    allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason'}
+    allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason', 'max_link'}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return
@@ -315,7 +317,7 @@ def save_crm_quote(cid, number, total, summary, payload, user_id):
 
 def quote_row(qid):
     with conn() as c:
-        return c.execute('SELECT q.*, cl.name AS client_name, cl.phone AS client_phone, u.name AS user_name FROM quotes q '
+        return c.execute('SELECT q.*, cl.name AS client_name, cl.phone AS client_phone, cl.max_link AS client_max, u.name AS user_name FROM quotes q '
                          'LEFT JOIN clients cl ON cl.id=q.client_id LEFT JOIN users u ON u.id=q.user_id WHERE q.id=?', (qid,)).fetchone()
 
 
@@ -409,7 +411,7 @@ def client_tasks(cid, open_only=True):
 
 
 def task_list(user_id=None):
-    sql = ('SELECT t.*, cl.name AS client_name, cl.phone AS client_phone, cl.stage AS client_stage, u.name AS user_name '
+    sql = ('SELECT t.*, cl.name AS client_name, cl.phone AS client_phone, cl.max_link AS client_max, cl.stage AS client_stage, u.name AS user_name '
            'FROM tasks t LEFT JOIN clients cl ON cl.id=t.client_id LEFT JOIN users u ON u.id=t.user_id WHERE t.done IS NULL')
     args = []
     if user_id:

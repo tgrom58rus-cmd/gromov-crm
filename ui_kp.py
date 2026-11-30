@@ -4,7 +4,7 @@ from html import escape as e
 
 import db
 from kp.delivery import CITIES
-from ui import page
+from ui import max_button, page
 
 DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '4', 'height': '2.5', 'height2': '2.2', 'ridge': '2',
             'diameter': '20-25', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
@@ -99,8 +99,8 @@ def kp_done_page(q, payload, me, csrf, **kw):
 <h1>КП № GL-{e(q["number"])} готово</h1>
 <p class="hint">{e(q["client_name"] or payload.get("client_name") or "Без карточки клиента")} · {e(db.fmt_dt(q["created"]))} · составил {e(q["user_name"] or "")}</p>
 <div class="grid2"><section class="panel"><h2>Отправить клиенту</h2>
-<p>Скачайте PDF и перешлите клиенту в WhatsApp, MAX или Telegram.</p>
-<div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank">📄 Открыть / скачать PDF</a>
+<p>1. Скачайте PDF. &nbsp;2. Отправьте его клиенту в MAX.</p>
+<div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
 <a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
 {f'<a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></section>
 <section class="panel"><h2>Позиции</h2><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>

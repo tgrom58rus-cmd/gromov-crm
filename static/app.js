@@ -11,11 +11,45 @@
       if (b.dataset.reason) { form.querySelector('[name=reason]').value = b.dataset.reason; mark(b); }
       return;
     }
+    var mx = e.target.closest('[data-max-phone]');
+    if (mx) { openMax(mx.dataset.maxPhone, mx.dataset.maxLink); return; }
+    var cp = e.target.closest('[data-copy]');
+    if (cp) { copy(cp.dataset.copy).then(function () { toast('Номер скопирован'); }); return; }
+    var tg = e.target.closest('[data-toggle]');
+    if (tg) {
+      var box = document.getElementById(tg.dataset.toggle), info = document.getElementById('info-box');
+      box.hidden = !box.hidden; if (info) info.hidden = !box.hidden;
+      if (!box.hidden) { var f = box.querySelector('input:not([type=hidden])'); if (f) f.focus(); }
+      return;
+    }
     var o = e.target.closest('[data-open]');
     if (o) { var d = document.getElementById(o.dataset.open); if (d && d.showModal) d.showModal(); return; }
     var c = e.target.closest('[data-close]');
     if (c) { c.closest('dialog').close(); }
   });
+  function copy(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).catch(fallback);
+    return Promise.resolve(fallback());
+    function fallback() {
+      var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (x) {} t.remove();
+    }
+  }
+  function toast(msg, long) {
+    var t = document.getElementById('toast');
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+    t.innerHTML = msg; t.className = 'show'; clearTimeout(t._h);
+    t._h = setTimeout(function () { t.className = ''; }, long ? 7000 : 2200);
+  }
+  // MAX не умеет открывать чат по номеру: копируем номер и открываем MAX, дальше «Найти по номеру» → вставить
+  function openMax(phone, link) {
+    if (link) { window.open(link, '_blank', 'noopener'); return; }
+    var w = window.open('https://web.max.ru/', '_blank', 'noopener');
+    copy(phone).then(function () {
+      toast('<b>Номер ' + phone.replace(/[<>&]/g, '') + ' скопирован.</b><br>В MAX: «Контакты» → «+» → «Найти по номеру» → вставьте номер.', true);
+    });
+    return w;
+  }
   function mark(b) {
     b.parentNode.querySelectorAll('.chip').forEach(function (x) { x.classList.remove('on'); });
     b.classList.add('on');
@@ -171,4 +205,10 @@
   });
   vis();
   if (rows.length) render(); else calc();
+})();
+
+// карточка клиента: показать текущий этап в ленте этапов (на телефоне лента прокручивается)
+(function () {
+  var s = document.querySelector('.stepper'), on = s && s.querySelector('.st.on');
+  if (s && on && s.scrollWidth > s.clientWidth) s.scrollLeft = on.offsetLeft - s.clientWidth / 2 + on.clientWidth / 2;
 })();

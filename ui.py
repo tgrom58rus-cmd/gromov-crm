@@ -13,15 +13,6 @@ def initials(name):
     return ''.join(p[0] for p in parts[:2]).upper() or '—'
 
 
-def wa(phone):
-    d = ''.join(ch for ch in (phone or '') if ch.isdigit())
-    if len(d) == 11 and d[0] == '8':
-        d = '7' + d[1:]
-    if len(d) == 10:
-        d = '7' + d
-    return d
-
-
 def page(title, body, user=None, active='', csrf='', overdue=0, flash=''):
     nav = ''
     if user:
@@ -38,8 +29,8 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash=''):
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=6"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{fl}{body}</main><script src="/static/app.js?v=6"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=10"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{fl}{body}</main><script src="/static/app.js?v=10"></script></body></html>'''
 
 
 def login_page(error=''):
@@ -109,73 +100,133 @@ def quick_times():
             ('Через неделю', f((t + timedelta(days=7)).replace(hour=10, minute=0)))]
 
 
+def max_button(phone, link='', cls='btn max', label='Написать в MAX'):
+    """Одна кнопка связи с клиентом. Ссылки на MAX по номеру не существует: если ссылки на профиль нет,
+    кнопка копирует номер и открывает MAX — там «Найти по номеру» → вставить."""
+    if not phone and not link:
+        return ''
+    return (f'<button type="button" class="{cls}" data-max-phone="{e(phone or "")}" data-max-link="{e(link or "")}">'
+            f'{MAX_ICON}<span>{e(label)}</span></button>')
+
+
+MAX_ICON = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2.5C6.8 2.5 2.6 6.4 2.6 11.3c0 2.6 1.2 4.9 3.1 6.5'
+            'l-.6 3.4 3.6-1.7c1 .3 2.1.4 3.3.4 5.2 0 9.4-3.9 9.4-8.6S17.2 2.5 12 2.5Zm-3.6 11.9H6.9V8.2h1.5v6.2Zm4.3 0h-1.5V8.2h1.5v6.2Zm4.4 0h-1.5V8.2h1.5v6.2Z"/></svg>')
+
+
 def task_form(action, csrf, users, me, with_client=None):
     times = quick_times()
-    btns = ''.join(f'<button type="button" class="chip" data-when="{v}">{e(l)}</button>' for l, v in times)
+    btns = ''.join(f'<button type="button" class="chip{" on" if i == 2 else ""}" data-when="{v}">{e(l)}</button>' for i, (l, v) in enumerate(times))
     presets = ''.join(f'<button type="button" class="chip" data-title="{e(t)}">{e(t)}</button>'
-                      for t in ('Перезвонить', 'Отправить КП', 'Уточнить размеры', 'Напомнить о предоплате', 'Согласовать доставку'))
+                      for t in ('Написать клиенту', 'Отправить КП', 'Уточнить размеры', 'Напомнить о предоплате', 'Согласовать доставку'))
     who = ''.join(f'<option value="{u["id"]}"{" selected" if u["id"] == me["id"] else ""}>{e(u["name"])}</option>' for u in users)
     return f'''<form method="post" action="{action}" class="task-form"><input type="hidden" name="csrf" value="{csrf}">
-<div class="chips">{presets}</div>
-<input name="title" placeholder="Что сделать" required maxlength="200">
-<div class="chips">{btns}</div>
-<div class="row"><input type="datetime-local" name="due" value="{times[2][1]}" required>
-<select name="user_id">{who}</select><button class="btn primary">Добавить</button></div></form>'''
+<div class="tf-l">Что сделать</div><div class="chips">{presets}</div>
+<input name="title" placeholder="Или напишите своё…" required maxlength="200">
+<div class="tf-l">Когда напомнить</div><div class="chips">{btns}</div>
+<div class="row"><input type="datetime-local" name="due" value="{times[2][1]}" required title="Другое время">
+<select name="user_id" title="Кому">{who}</select><button class="btn primary">Поставить задачу</button></div></form>'''
 
 
 def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
-    stage_opts = ''.join(f'<option value="{k}"{" selected" if k == cl["stage"] else ""}>{e(v)}</option>' for k, v in db.STAGES)
+    order = [k for k, _ in db.STAGES if k != 'lost']
+    cur = cl['stage']
+    idx = order.index(cur) if cur in order else -1
+    nxt = order[idx + 1] if 0 <= idx < len(order) - 1 else None
     owner_opts = '<option value="">Не назначен</option>' + ''.join(
         f'<option value="{u["id"]}"{" selected" if u["id"] == cl["owner_id"] else ""}>{e(u["name"])}</option>' for u in users)
     src_opts = ''.join(f'<option value="{k}"{" selected" if k == cl["source"] else ""}>{e(v)}</option>' for k, v in db.SOURCES.items())
-    steps = ''.join(f'<button form="stage-form" name="stage" value="{k}" class="step{" on" if k == cl["stage"] else ""}{" done" if [s for s, _ in db.STAGES].index(k) < [s for s, _ in db.STAGES].index(cl["stage"]) and cl["stage"] != "lost" else ""}">{e(v)}</button>'
-                    for k, v in db.STAGES if k != 'lost')
     phone = cl['phone'] or ''
-    contacts = (f'<a class="btn" href="tel:{e(phone)}">📞 Позвонить</a><a class="btn" href="https://wa.me/{wa(phone)}" target="_blank" rel="noopener">WhatsApp</a>'
-                if phone else '')
+    max_link = cl['max_link'] if 'max_link' in cl.keys() else ''
+    owner_name = next((u['name'] for u in users if u['id'] == cl['owner_id']), None)
+
+    # --- этап
+    steps = ''.join(
+        f'<button form="stage-form" name="stage" value="{k}" class="st{" on" if k == cur else ""}{" done" if idx >= 0 and i < idx else ""}" title="Перевести в «{e(n)}»">'
+        f'<i>{"✓" if idx >= 0 and i < idx else i + 1}</i><span>{e(n)}</span></button>'
+        for i, (k, n) in enumerate((k, n) for k, n in db.STAGES if k != 'lost'))
+    if cur == 'lost':
+        stage_main = (f'<div class="lost">Отказ{": " + e(cl["lost_reason"]) if cl["lost_reason"] else ""}</div>'
+                      f'<button form="stage-form" name="stage" value="discuss" class="btn">↩ Вернуть в работу</button>')
+    elif nxt:
+        stage_main = (f'<button form="stage-form" name="stage" value="{nxt}" class="btn primary">Следующий этап: {e(db.STAGE_NAMES[nxt])} →</button>'
+                      f'<button type="button" class="btn ghost-red" data-open="lost-dlg">Отказ</button>')
+    else:
+        stage_main = '<div class="won">🎉 Сделка завершена</div>'
+
+    # --- задачи
     task_items = ''.join(
         f'<li class="task{" late" if t["due"] < db.now() else ""}"><form method="post" action="/t/{t["id"]}/done"><input type="hidden" name="csrf" value="{csrf}">'
-        f'<button class="check" title="Выполнено">✓</button></form><div><b>{e(t["title"])}</b>'
-        f'<span>{e(db.fmt_dt(t["due"]))} · {e(t["user_name"] or "все")}</span></div></li>' for t in tasks) or '<li class="muted">Открытых задач нет — поставьте следующий шаг.</li>'
-    quote_items = ''.join(f'<li><b>{"КП" if q["source"] == "crm" else "Расчёт"} {"№ GL-" + e(q["number"]) if q["number"] else ""}</b> · {db.rub(q["total"])} · <span class="muted">{e(db.fmt_dt(q["created"]))}'
-                          + (' · с сайта/бота' if q['source'] != 'crm' else '') + '</span>'
-                          + '<div class="row q-act">' + (f'<a class="btn sm" href="/kp/{q["id"]}.pdf" target="_blank">📄 PDF</a>' if q['source'] == 'crm' else '')
-                          + (f'<a class="btn sm" href="/kp?from={q["id"]}">✎ КП на основе</a>' if q['payload'] else '') + '</div>'
-                          + (f'<pre>{e(q["summary"])}</pre>' if q['summary'] else '') + '</li>' for q in qts)
+        f'<button class="check" title="Отметить выполненной">✓</button></form><div><b>{e(t["title"])}</b>'
+        f'<span>{"Просрочено · " if t["due"] < db.now() else ""}{e(db.fmt_dt(t["due"]))} · {e(t["user_name"] or "все")}</span></div></li>' for t in tasks)
+    if not task_items and cur not in ('won', 'lost'):
+        task_items = '<li class="warn">Нет следующего шага. Поставьте задачу — бот напомнит в Telegram.</li>'
+
+    # --- КП
+    def quote_li(q):
+        crm = q['source'] == 'crm'
+        title = ('КП' if crm else 'Расчёт клиента') + (f' № GL-{e(q["number"])}' if q['number'] else '')
+        acts = ((f'<a class="btn sm" href="/kp/{q["id"]}.pdf" target="_blank">📄 Открыть PDF</a>' if crm else '')
+                + (f'<a class="btn sm" href="/kp?from={q["id"]}">✎ Изменить и сделать новое</a>' if q['payload'] else ''))
+        return (f'<li><div class="q-top"><b>{title}</b><span class="q-sum">{db.rub(q["total"])}</span></div>'
+                f'<div class="muted small">{e(db.fmt_dt(q["created"]))}{"" if crm else " · клиент посчитал сам на сайте или в боте"}</div>'
+                + (f'<div class="row q-act">{acts}</div>' if acts else '')
+                + (f'<details><summary>Подробнее</summary><pre>{e(q["summary"])}</pre></details>' if q['summary'] else '') + '</li>')
+    quote_items = ''.join(quote_li(q) for q in qts) or '<li class="muted">КП ещё не делали.</li>'
+
     ev_items = ''.join(f'<li class="ev ev-{e(ev["kind"])}"><div class="ev-h"><b>{e(ev["user_name"] or "Система")}</b><span>{e(db.fmt_dt(ev["created"]))}</span></div>'
                        f'<div class="ev-t">{e(ev["text"])}</div></li>' for ev in evs)
-    lost = (f'<div class="lost">Отказ{": " + e(cl["lost_reason"]) if cl["lost_reason"] else ""}</div>' if cl['stage'] == 'lost' else '')
+
+    def info(label, value):
+        return f'<div class="kv"><span>{label}</span><b>{value}</b></div>'
+    info_rows = (info('Телефон', f'<button type="button" class="copy" data-copy="{e(phone)}" title="Скопировать">{e(phone)} ⧉</button>' if phone else '—')
+                 + info('Объект', e(cl['object']) or '—') + info('Город', e(cl['city']) or '—')
+                 + info('Сумма сделки', db.rub(cl['amount']) if cl['amount'] else '—')
+                 + info('Ответственный', e(owner_name or 'не назначен')) + info('Откуда пришёл', e(db.SOURCES.get(cl['source'], 'Другое')))
+                 + (info('Комментарий', e(cl['comment'])) if cl['comment'] else ''))
+
     body = f'''<a class="back" href="/">← Воронка</a>
-<div class="client-head"><div><h1>{e(cl["name"])}</h1><div class="sub">{source_badge(cl["source"])} <span>{e(phone)}</span>
-{('· ' + e(cl["city"])) if cl["city"] else ""} · создан {e(db.fmt_dt(cl["created"], False))}</div></div><div class="contacts">{contacts}</div></div>
-{lost}
+<section class="cc-head panel">
+  <div class="cc-who"><div class="cc-av">{e(initials(cl["name"]))}</div><div>
+    <h1>{e(cl["name"])}</h1>
+    <div class="sub">{source_badge(cl["source"])}{(" <span>" + e(cl["object"]) + "</span>") if cl["object"] else ""}{(" · <span>" + e(cl["city"]) + "</span>") if cl["city"] else ""}</div>
+    {f'<button type="button" class="cc-phone copy" data-copy="{e(phone)}" title="Нажмите, чтобы скопировать">{e(phone)} <small>⧉ копировать</small></button>' if phone else ''}
+  </div></div>
+  <div class="cc-act">{max_button(phone, max_link, "btn max big")}<a class="btn big" href="/kp?client={cl["id"]}">₽ Сделать КП</a></div>
+</section>
+
 <form id="stage-form" method="post" action="/c/{cl["id"]}/stage"><input type="hidden" name="csrf" value="{csrf}"></form>
-<div class="steps">{steps}<button type="button" class="step lost-btn{" on" if cl["stage"] == "lost" else ""}" data-open="lost-dlg">Отказ</button></div>
+<section class="panel cc-stage">
+  <div class="panel-h"><h2>Этап сделки: <span class="cur">{e(db.STAGE_NAMES.get(cur, cur))}</span></h2><div class="row">{stage_main}</div></div>
+  <div class="stepper">{steps}</div>
+</section>
 <dialog id="lost-dlg"><form method="post" action="/c/{cl["id"]}/stage"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="stage" value="lost">
-<h3>Причина отказа</h3><div class="chips">{''.join(f'<button type="button" class="chip" data-reason="{r}">{r}</button>' for r in ("Дорого", "Выбрал другого", "Передумал", "Не дозвонились", "Далеко"))}</div>
+<h3>Почему отказ?</h3><div class="chips">{''.join(f'<button type="button" class="chip" data-reason="{r}">{r}</button>' for r in ("Дорого", "Выбрал другого", "Передумал", "Не отвечает", "Далеко"))}</div>
 <input name="reason" placeholder="Причина" maxlength="200"><div class="row"><button class="btn primary">Отказ</button><button type="button" class="btn" data-close>Отмена</button></div></form></dialog>
+
 <div class="grid2">
 <div>
-<section class="panel"><h2>Задачи</h2><ul class="tasks">{task_items}</ul>{task_form(f"/c/{cl['id']}/task", csrf, users, me)}</section>
-<section class="panel"><h2>История и заметки</h2>
+<section class="panel"><h2>Что сделать дальше</h2><ul class="tasks">{task_items}</ul>
+<details class="add-task"{" open" if not tasks else ""}><summary class="btn">+ Новая задача с напоминанием</summary>{task_form(f"/c/{cl['id']}/task", csrf, users, me)}</details></section>
+<section class="panel"><h2>Заметки и история</h2>
 <form method="post" action="/c/{cl["id"]}/note" class="note-form"><input type="hidden" name="csrf" value="{csrf}">
-<textarea name="text" rows="2" placeholder="Заметка: о чём договорились, что важно клиенту…" required maxlength="4000"></textarea><button class="btn primary">Сохранить</button></form>
+<textarea name="text" rows="2" placeholder="О чём договорились, что важно клиенту…" required maxlength="4000"></textarea><button class="btn primary">Добавить заметку</button></form>
 <ul class="timeline">{ev_items}</ul></section>
 </div>
 <div>
-<section class="panel"><h2>Карточка</h2>
-<form method="post" action="/c/{cl["id"]}/edit" class="fields"><input type="hidden" name="csrf" value="{csrf}">
+<section class="panel"><div class="panel-h"><h2>О клиенте</h2><button type="button" class="btn sm" data-toggle="edit-box">✎ Изменить</button></div>
+<div class="kvs" id="info-box">{info_rows}</div>
+<form method="post" action="/c/{cl["id"]}/edit" class="fields" id="edit-box" hidden><input type="hidden" name="csrf" value="{csrf}">
 <label>Имя<input name="name" value="{e(cl["name"])}" required maxlength="80"></label>
 <label>Телефон<input name="phone" value="{e(phone)}" maxlength="30" inputmode="tel"></label>
-<label>Ответственный<select name="owner_id">{owner_opts}</select></label>
-<label>Источник<select name="source">{src_opts}</select></label>
+<label class="full">Объект<input name="object" value="{e(cl["object"])}" placeholder="Баня 6×4, веранда 2×4" maxlength="200"></label>
+<label>Город<input name="city" value="{e(cl["city"])}" maxlength="80"></label>
 <label>Сумма сделки, ₽<input name="amount" value="{cl["amount"] or ""}" inputmode="numeric"></label>
-<label>Город / населённый пункт<input name="city" value="{e(cl["city"])}" maxlength="80"></label>
-<label class="full">Объект<input name="object" value="{e(cl["object"])}" placeholder="Баня 6×4, d 20–25, веранда" maxlength="200"></label>
+<label>Ответственный<select name="owner_id">{owner_opts}</select></label>
+<label>Откуда пришёл<select name="source">{src_opts}</select></label>
+<label class="full">Ссылка на MAX клиента (если есть)<input name="max_link" value="{e(max_link or "")}" placeholder="https://max.ru/u/…" maxlength="300"></label>
 <label class="full">Комментарий<textarea name="comment" rows="3" maxlength="2000">{e(cl["comment"])}</textarea></label>
-<button class="btn primary">Сохранить</button></form>
-<div class="stage-select"><span class="muted">Этап:</span><select form="stage-form" name="stage" onchange="this.form.submit()">{stage_opts}</select></div></section>
-<section class="panel"><div class="panel-h"><h2>Расчёты и КП</h2><a class="btn sm primary" href="/kp?client={cl["id"]}">+ Сформировать КП</a></div><ul class="quotes">{quote_items or '<li class="muted">Расчётов из калькулятора пока нет.</li>'}</ul></section>
+<div class="full row"><button class="btn primary">Сохранить</button><button type="button" class="btn" data-toggle="edit-box">Отмена</button></div></form></section>
+<section class="panel"><div class="panel-h"><h2>КП и расчёты</h2><a class="btn sm" href="/kp?client={cl["id"]}">+ Новое КП</a></div><ul class="quotes">{quote_items}</ul></section>
 </div></div>'''
     return page(cl['name'], body, active='board', csrf=csrf, user=me, **kw)
 
@@ -216,7 +267,7 @@ def tasks_page(rows, users, me, csrf, scope, **kw):
             f'<button class="check" title="Выполнено">✓</button></form><div><b>{e(t["title"])}</b>'
             f'<span>{e(db.fmt_dt(t["due"]))} · {e(t["user_name"] or "все")}'
             + (f' · <a href="/c/{t["client_id"]}">{e(t["client_name"])}</a>' if t['client_id'] else '') + '</span></div>'
-            + (f'<a class="btn sm" href="tel:{e(t["client_phone"])}">📞</a>' if t['client_phone'] else '') + '</li>' for t in items)
+            + max_button(t['client_phone'], t['client_max'] if 'client_max' in t.keys() else '', 'btn sm max', 'MAX') + '</li>' for t in items)
         out += f'<section class="panel"><h2>{g} <span class="cnt">{len(items)}</span></h2><ul class="tasks">{lis}</ul></section>'
     tabs = (f'<div class="tabs"><a href="/tasks" class="{"on" if scope != "all" else ""}">Мои</a>'
             f'<a href="/tasks?scope=all" class="{"on" if scope == "all" else ""}">Все</a></div>')
