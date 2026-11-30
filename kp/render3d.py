@@ -113,6 +113,7 @@ def build_logs(S):
     full = ver and vw > B - .3
     extX = vl + .1 if ver else (S['ol'] / 2 if oh else 0)
     flat = bool(S['flat']); emax = .66 if wild else e
+    rel = emax + .3     # выпуск верхнего венца длинных стен под стропила
     out = []
 
     def add(length, rs, axis, x, y, z, kind='wall', course=0):
@@ -122,10 +123,12 @@ def build_logs(S):
     for z in (-B / 2, B / 2):
         for i in range(n):
             x0, x1 = -A / 2 - end_len(i, 0, 0), A / 2 + end_len(i, 1, 0)
+            if i == n - 1:      # верхнее бревно — выпуск под стропила
+                x0, x1 = -A / 2 - rel, A / 2 + rel
             if oh and i == n - 1:
-                x1 = A / 2 + max(e, S['ol'] / 2)
+                x1 = A / 2 + max(rel, S['ol'] / 2)
             if full and i in (0, n - 1):
-                x1 = A / 2 + vl + e
+                x1 = max(x1, A / 2 + vl + e)
             if flat and i == 0:
                 add(x1 - x0, 1.06, 'x', (x0 + x1) / 2, r * .8, z, 'crown', i)
             else:
