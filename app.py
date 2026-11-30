@@ -398,9 +398,10 @@ async def kp_calc(request):
         r = s.calculate({k: str(v) for k, v in p.items()})
     except (ValueError, KeyError, TypeError) as exc:
         return web.json_response({'ok': False, 'error': str(exc) or 'Проверьте параметры'})
-    from kp import render3d
+    from kp import render3d, roofcalc
     mq = render3d.to_query(render3d.from_result(r))
-    return web.json_response({'ok': True, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r),
+    roof = roofcalc.calc(r['L'], r['W'], r.get('floors', 1), r.get('ridge') or 0, p)
+    return web.json_response({'ok': True, 'roof': roof, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r),
                               'model_q': mq, 'model_url': render3d.site_url() + '/model?' + mq})
 
 
@@ -513,7 +514,10 @@ def _quote_for(q):
         r = s.calculate({k: str(v) for k, v in pl['params'].items()})
     except (ValueError, KeyError, TypeError):
         r = None
+    from kp import roofcalc
     items = [(str(l), int(a)) for l, a, *_ in pl.get('items', [])]
+    # кровельные работы и пиломатериалы из КП идут в договор отдельно (крыша — п. 5.1, пиломатериалы — доп. работы)
+    items, pl['_roof'], pl['_lumber'] = roofcalc.split_items(items)
     return pl, r, items
 
 
@@ -558,12 +562,20 @@ async def contract_new(request):
         v['delivery_mode'] = 'own' if dl else 'pickup'
         v['delivery_cost'] = str(dl or '')
         v['assembly'] = '1' if any(l.startswith('Сборка') and a for l, a in items) else ''
-        v['price'] = str(sum(a for _, a in items))
+        v['price'] = str(sum(a for _, a in items) + pl['_roof'] + pl['_lumber'])
         v['advance'] = str(K.advance_for(K.srub_cost(items)))
         v['number'] = db.next_contract_number()
         v['date'] = datetime.now().strftime('%d.%m.%Y')
         v['deadline'] = (datetime.now() + timedelta(days=30)).strftime('%d.%m.%Y')
         v['extras'] = []
+        if pl['_roof']:
+            v.update(roof='1', roof_price=str(pl['_roof']), roof_type='двускатная',
+                     roof_frame='стропила 50×150 мм с шагом до 0,6 м, обрешётка 25×100 мм с шагом до 0,35 м')
+        if pl['_lumber']:
+            from kp import roofcalc
+            rc = roofcalc.from_params(pl.get('params') or {})
+            v['extras'] = [{'kind': 'lumber', 'name': 'Пиломатериалы', 'price': str(pl['_lumber']),
+                            'desc': rc['lumber_desc'] if rc else ''}]
     if not cl:
         raise web.HTTPNotFound(text='Клиент не найден')
     if q is None:

@@ -339,3 +339,13 @@ li.warn{margin-bottom:8px}
 .ct .tbl{margin-bottom:10px}
 #ct-calc{background:#f6efe2;border-radius:8px;padding:8px 10px;line-height:1.5}
 @media (max-width:760px){.ex-row{grid-template-columns:1fr 1fr}.ex-row input[name=extra_desc]{grid-column:1/-1;order:3}}
+
+/* КП: крыша и пиломатериалы (для сотрудников) */
+.kp-roof .ph{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.roof-out{margin:10px 0 8px}
+.roof-t{width:100%;border-collapse:collapse;font-size:14px}
+.roof-t th{text-align:left;padding:8px 4px 4px;border-top:1px solid #e4dccb}
+.roof-t td{padding:3px 4px;vertical-align:top}
+.roof-t .num{text-align:right;white-space:nowrap}
+.roof-t tr.off td{opacity:.45;text-decoration:line-through}
+.roof-t tr.off td:first-child{text-decoration:none;opacity:1}

@@ -90,6 +90,14 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <label class="note-l">Комментарий в КП (увидит клиент)<textarea name="note" rows="3" maxlength="600" placeholder="Например: цена с учётом скидки при предоплате до 15 декабря">{e(note)}</textarea></label>
 <button class="btn primary wide" id="make">Сформировать КП (PDF)</button>
 <p class="muted small">КП сохранится{" в карточке клиента" if client else ""} — его можно скачать снова или сделать копию с правками.</p></div></section>
+<section class="panel kp-roof"><header class="ph"><h2>Крыша и пиломатериалы</h2><span class="muted small">расчёт для нас — клиент его не видит</span></header><div class="pb">
+<div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами, м', '0.1', 'как фронтоны или 1,5')}{_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}
+{_num('roof_rate', p.get('roof_rate', ''), 'Кровельные работы, ₽/м²', '50', '1800')}{_num('lumber_price', p.get('lumber_price', ''), 'Пиломатериалы, ₽/м³', '500', '17500')}</div>
+<input type="hidden" name="lumber_off" value="{e(p.get('lumber_off', ''))}">
+<div id="roof-out" class="roof-out muted">Появится после расчёта…</div>
+<div class="row"><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div>
+<p class="muted small">Кнопка добавляет строку в позиции КП (клиент увидит только название и сумму). Сумма строки обновляется при изменении размеров. Веранда и выносы в расчёт крыши не входят.</p>
+</div></section>
 {f'<section class="panel"><header class="ph"><h2>Последние КП</h2></header><div class="pb"><ul class="plain">{rec}</ul></div></section>' if rec else ''}
 </div></div></form>
 <script id="kp-init" type="application/json">{init}</script>'''
