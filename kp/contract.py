@@ -807,6 +807,38 @@ def roof_rows(data):
     return [(k, str(v).strip()) for k, v in rows if str(v or '').strip()]
 
 
+def ct_items(data):
+    """Позиции КП для договора: доставка — по выбранному режиму и сумме из формы."""
+    out, dl = [], False
+    cost = int(data.get('delivery_cost') or 0) if data.get('delivery_mode') == 'own' else 0
+    for l, a in data.get('items') or []:
+        if str(l).startswith(('Доставка', 'Самовывоз')):
+            if cost and not dl:
+                lab = str(l) if str(l).startswith('Доставка') else 'Доставка'
+                km = str(data.get('delivery_km') or '').strip()
+                if km.isdigit():   # километры из договора, а не из КП
+                    lab = re.sub(r'\d+ км', km + ' км', lab) if re.search(r'\d+ км', lab) else f'Доставка, {km} км'
+                out.append((lab, cost))
+                dl = True
+            continue
+        out.append((str(l), int(a)))
+    if cost and not dl:   # в КП доставки не было, а в договоре она есть
+        km = str(data.get('delivery_km') or '').strip()
+        out.append((f'Доставка, {km} км' if km.isdigit() else 'Доставка', cost))
+    return out
+
+
+def pay_status(data):
+    """Короткая строка для карточки клиента: что уже оплачено по договору."""
+    paid = data.get('paid') or {}
+    sched = pay_schedule(data, ct_items(data))
+    done = [lab.lower() for k, lab, _, _ in sched if k in paid]
+    left = sum(a for k, _, _, a in sched if k not in paid)
+    if not done:
+        return 'оплат ещё не было', True
+    return ('оплачено: ' + ', '.join(done) + (f' · осталось {rub(left)}' if left else ' · оплачен полностью')), bool(left)
+
+
 def all_items(data, items):
     """Позиции КП + кровля + доп. услуги — для цены и таблицы стоимости."""
     out = [(l, int(a)) for l, a in (items or [])]
@@ -995,6 +1027,17 @@ def act_kinds(data):
         out.append('roof')
     if extras_of(data):
         out.append('extras')
+    return out
+
+
+def pay_schedule(data, items=None):
+    """График платежей договора: [(key, label, when, amount)] — те же суммы, что в разделе 2 договора."""
+    d = prepare(data, all_items(data, items))
+    keys = {'Аванс': 'advance', 'Сборка': 'assembly', 'Кровельные работы': 'roof'}
+    out = []
+    for label, when, amount in d['pay_rows']:
+        k = keys.get(label, 'rest' if label.startswith('Остаток') else label)
+        out.append((k, 'Остаток' if k == 'rest' else label, when, int(amount or 0)))
     return out
 
 

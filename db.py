@@ -317,6 +317,10 @@ def set_stage(cid, stage, user_id, reason=''):
         c.execute('UPDATE clients SET stage=?, stage_changed=?, lost_reason=? WHERE id=?',
                   (stage, now(), reason if stage == 'lost' else '', cid))
         event(c, cid, user_id, 'stage', f'{STAGE_NAMES[old["stage"]]} → {STAGE_NAMES[stage]}' + (f' · причина: {reason}' if reason else ''))
+        if stage in ('won', 'lost'):   # сделка закрыта — открытые напоминания больше не нужны
+            n = c.execute('UPDATE tasks SET done=? WHERE client_id=? AND done IS NULL', (now(), cid)).rowcount
+            if n:
+                event(c, cid, user_id, 'system', f'Открытые задачи закрыты автоматически ({n})')
         return True
 
 
@@ -616,6 +620,8 @@ def save_contract(cid, qid, number, price, data, user_id, contract_id=None):
     import json
     js = json.dumps(data, ensure_ascii=False)
     with conn() as c:
+        if price:   # сумма сделки = цена договора (воронка и статистика считают по ней)
+            c.execute('UPDATE clients SET amount=?, updated=? WHERE id=?', (int(price), now(), cid))
         if contract_id:
             c.execute('UPDATE contracts SET number=?, price=?, data=?, updated=?, quote_id=? WHERE id=?',
                       (number, int(price or 0), js, now(), qid, contract_id))
@@ -637,3 +643,24 @@ def contract_row(ctid):
 def client_contracts(cid):
     with conn() as c:
         return c.execute('SELECT * FROM contracts WHERE client_id=? ORDER BY created DESC', (cid,)).fetchall()
+
+
+def contract_paid(ctid, key, label, amount, on, user_id):
+    """Отметка оплаты по договору (аванс / остаток / сборка / кровля) — в data['paid'] и в историю клиента."""
+    import json
+    from datetime import datetime
+    with conn() as c:
+        row = c.execute('SELECT * FROM contracts WHERE id=?', (ctid,)).fetchone()
+        if not row:
+            return False
+        data = json.loads(row['data'])
+        paid = data.get('paid') or {}
+        if on:
+            paid[key] = datetime.now().strftime('%d.%m.%Y')
+        else:
+            paid.pop(key, None)
+        data['paid'] = paid
+        c.execute('UPDATE contracts SET data=? WHERE id=?', (json.dumps(data, ensure_ascii=False), ctid))
+        event(c, row['client_id'], user_id, 'note',
+              f'Договор № {row["number"]}: {label.lower()} {rub(amount)} — ' + ('оплачено' if on else 'отметка об оплате снята'))
+        return True

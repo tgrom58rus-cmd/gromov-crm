@@ -515,15 +515,8 @@ CT_FIELDS = [k for k, _, _ in _CT_FIELDS]
 
 
 def _ct_items(data):
-    """Позиции КП для договора: доставка — по выбранному режиму и сумме из формы."""
-    out = []
-    for l, a in data.get('items') or []:
-        if str(l).startswith(('Доставка', 'Самовывоз')):
-            if data.get('delivery_mode') == 'own' and int(data.get('delivery_cost') or 0):
-                out.append((str(l) if str(l).startswith('Доставка') else 'Доставка', int(data.get('delivery_cost') or 0)))
-            continue
-        out.append((str(l), int(a)))
-    return out
+    from kp import contract as K
+    return K.ct_items(data)
 
 
 def _quote_for(q):
@@ -636,8 +629,9 @@ async def contract_make(request):
         params, items = (pl or {}).get('params'), [[l, a] for l, a in (its or [])]
     # суммы позиций КП можно поправить в форме договора
     labels, amounts = d.getall('item_label', []), d.getall('item_amount', [])
-    if items and len(labels) == len(amounts) == len(items):
-        items = [[str(l), to_int(a)] for (l, _), a in zip(items, amounts)]
+    known = {str(l) for l, _ in (items or [])} | {'Сборка сруба'}
+    if items and len(labels) == len(amounts) and all(str(l) in known for l in labels):
+        items = [[str(l), to_int(a)] for l, a in zip(labels, amounts)]
     data = {k: str(d.get(k, '')).strip()[:400] for k in CT_FIELDS}
     data['rc'] = {k: str(d.get('rc_' + k, '')).strip()[:40] for k in RC_KEYS}
     data['assembly'] = '1' if d.get('assembly') else ''
@@ -686,7 +680,20 @@ def _ct_load(request):
 
 async def contract_view(request):
     ct, data = _ct_load(request)
-    return html(ui_contract.contract_done_page(ct, data, db.client(ct['client_id']), request['user'], **kw(request)))
+    return html(ui_contract.contract_done_page(ct, data, db.client(ct['client_id']), request['user'], items=_ct_items(data), **kw(request)))
+
+
+async def contract_paid(request):
+    from kp import contract as K
+    ct, data = _ct_load(request)
+    d = await request.post()
+    key = d.get('key', '')
+    pay = {k: (lab, amt) for k, lab, _, amt in K.pay_schedule(data, _ct_items(data))}
+    if key not in pay:
+        back(f'/contract/{ct["id"]}', 'Неизвестный платёж')
+    db.contract_paid(ct['id'], key, pay[key][0], pay[key][1], d.get('on') == '1', request['user']['id'])
+    back(d.get('back') if str(d.get('back', '')).startswith('/c/') else f'/contract/{ct["id"]}',
+         'Оплата отмечена' if d.get('on') == '1' else 'Отметка снята')
 
 
 def _docx_response(body, name):
@@ -870,6 +877,7 @@ def make_app():
     r.add_get('/roofcalc', roof_calc_api); r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
     r.add_get('/contract/{id:\\d+}', contract_view); r.add_get('/contract/{id:\\d+}.docx', contract_docx)
     r.add_get('/contract/{id:\\d+}/act/{kind}.docx', contract_act)
+    r.add_post('/contract/{id:\\d+}/paid', contract_paid)
     r.add_post('/api/lead', api_lead); r.add_get('/health', health)
     r.add_get('/static/{name}', static)
     app.cleanup_ctx.append(tgbot.lifecycle)

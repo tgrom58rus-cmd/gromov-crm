@@ -87,7 +87,7 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=34"></head>
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=35"></head>
 <body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=33"></script></body></html>'''
 
 
@@ -394,9 +394,18 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
     quote_items = ''.join(quote_li(q) for q in qts) or '<li class="muted">КП ещё не делали.</li>'
     kp = panel('КП и расчёты', f'<ul class="quotes">{quote_items}</ul>', '₽', f'<a class="btn sm" href="/kp?client={cid}">+ Новое КП</a>', 'z-kp')
     cts = db.client_contracts(cid)
+
+    def _ct_paid(c):
+        import json
+        from kp import contract as K
+        try:
+            txt, due = K.pay_status(json.loads(c['data']))
+        except Exception:
+            return ''
+        return f'<span class="ct-paid{" due" if due else ""}">{e(txt)}</span>'
     ct_items = ''.join(
         f'<li><div class="q-top"><a href="/contract/{c["id"]}"><b>Договор № {e(c["number"])}</b></a><span class="q-sum">{db.rub(c["price"])}</span></div>'
-        f'<div class="muted small">{e(db.fmt_dt(c["updated"] or c["created"]))}</div>'
+        f'<div class="muted small">{e(db.fmt_dt(c["updated"] or c["created"]))} · {_ct_paid(c)}</div>'
         f'<div class="row q-act"><a class="btn sm" href="/contract/{c["id"]}.docx" download>📄 Договор</a>'
         f'<a class="btn sm" href="/contract/{c["id"]}/act/srub.docx" download>📋 Акт приёмки</a>'
         f'<a class="btn sm" href="/contract/{c["id"]}">Все документы</a></div></li>' for c in cts)

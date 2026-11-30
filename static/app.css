@@ -380,3 +380,12 @@ li.warn{margin-bottom:8px}
 #items input.own{background:#fbf3e3;border-color:#d9b27a;font-weight:600}
 .ct .dl-chips label.dl-date{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:6px;margin:0;padding:3px 10px}
 .ct .dl-chips label.dl-date input[type=date]{margin:0;height:auto}
+.ct table.ct-comp{width:100%;border-collapse:collapse;font-size:13.5px;color:#24382b;margin-bottom:10px}
+.ct table.ct-comp td{padding:3px 8px;border-bottom:1px dashed #e6dccb}
+.ct table.ct-comp td.num{text-align:right;white-space:nowrap}
+.ct table.ct-comp tr.tot td{border-top:1px solid #cdbf9f;border-bottom:0;font-weight:700;padding-top:5px}
+table.ct-comp td.num,table.ct-pays td.num{text-align:right;white-space:nowrap}
+table.ct-comp tr.tot td,table.ct-pays tr.tot td{font-weight:700;border-top:1px solid #cdbf9f}
+table.ct-pays tr.paid td{background:#eef3e6}.paid-ok{color:#4d6b3f;font-weight:600;font-size:13px}
+form.inl{display:inline;margin:0}.ct-paid{font-size:12px;color:#4d6b3f}.ct-paid.due{color:#a35a2a}
+@media (max-width:1560px){.top .who-n{display:none!important}.top{gap:12px}.gsearch input{width:200px}}

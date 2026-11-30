@@ -28,6 +28,9 @@ def _extra_row(x):
 
 def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
     """v — значения полей (уже с подстановкой из карточки/прошлого договора)."""
+    items = list(items)
+    if not any(str(l).startswith('Сборка') for l, _ in items):
+        items.append(('Сборка сруба', K.assembly_auto(items)))
     base_items = [[l, int(a)] for l, a in items]
     srub = K.srub_cost(items)
     adv_sel = v.get('adv_items')
@@ -226,8 +229,20 @@ JS = r'''
     var L=later(), P=n(price.value), A=n(adv.value), rawBefore=P-A-L, before=Math.max(0,rawBefore), diff=P-t;
     var names=advItems().map(function(i){return i[0].toLowerCase();}).join(', ')||'—';
     function row(k,v,note){return '<tr><td>'+k+'</td><td class="num"><b>'+v+'</b></td><td class="muted">'+(note||'')+'</td></tr>';}
-    var h='<div class="ct-sum-h">В договор пойдёт:</div><table class="ct-sum">'
-      +row('Цена договора',fmt(P),P!==t?'своя · по расчёту '+fmt(t)+rst('price','вернуть расчёт'):'по расчёту — сумма всех позиций')
+    function esc(x){return String(x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+    // состав цены — то же, что будет в п. 2.1
+    var comp=[];
+    items().forEach(function(i){ if(DL.test(i[0])||!i[1]) return; if(ASM.test(i[0])&&!f.assembly.checked) return; comp.push([i[0],i[1]]); });
+    var dlab=(items().filter(function(i){return /^Доставка/.test(i[0]);})[0]||['Доставка'])[0], kmv=String(km.value||'').trim();
+    if(/^\d+$/.test(kmv)) dlab=/\d+ км/.test(dlab)?dlab.replace(/\d+ км/,kmv+' км'):'Доставка, '+kmv+' км';
+    if(m==='own'&&n(dcost.value)) comp.push([dlab,n(dcost.value)]);
+    if(f.roof.checked&&n(rp.value)) comp.push(['Кровельные работы (стропильная система и обрешётка)',n(rp.value)]);
+    rows.querySelectorAll('.ex-row').forEach(function(r){var nm=r.querySelector('[name=extra_name]').value.trim(), pr=n(r.querySelector('[name=extra_price]').value); if(nm) comp.push([nm,pr]);});
+    if(P&&diff) comp.push([diff<0?'Скидка':'Прочие работы и материалы',diff]);
+    var h='<div class="ct-sum-h">Состав цены (п. 2.1):</div><table class="ct-comp">'
+      +comp.map(function(c){return '<tr><td>'+esc(c[0])+'</td><td class="num">'+(c[1]?fmt(c[1]):'входит в цену')+'</td></tr>';}).join('')
+      +'<tr class="tot"><td>Цена договора<div class="muted small">'+(P!==t?'своя · по позициям '+fmt(t)+rst('price','вернуть расчёт'):'сумма всех позиций')+'</div></td><td class="num">'+fmt(P)+'</td></tr></table>';
+    h+='<div class="ct-sum-h">Оплата:</div><table class="ct-sum">'
       +row('Аванс (п. 2.2)',fmt(A),A!==aa?'свой · 30 % было бы '+fmt(aa)+rst('adv','вернуть 30 %'):'30 % от: '+names+' ('+fmt(advBase())+')')
       +row('Остаток после получения сруба (п. 2.3)',fmt(before),'цена − аванс'+(L?' − оплата после работ':''))
       +(L?row('После выполнения работ (п. 2.4)',fmt(L),[f.assembly.checked&&asmEl?'сборка':'',f.roof.checked?'кровельные работы':''].filter(Boolean).join(', ')+' — по актам'):'')
@@ -325,26 +340,44 @@ JS = r'''
 '''
 
 
-def contract_done_page(ct, data, cl, me, csrf, **kw):
+def contract_done_page(ct, data, cl, me, csrf, items=None, **kw):
     acts = ''.join(f'<a class="btn" href="/contract/{ct["id"]}/act/{k}.docx" download>📋 {e(K.ACT_KINDS[k])}</a>'
                    for k in K.act_kinds(data))
-    d = K.prepare(data)
-    rows = [('Заказчик', d['fio']), ('Цена', db.rub(d['price'])), ('Аванс', db.rub(d['advance'])),
-            ('Остаток', db.rub(d['rest'])), ('Изготовление', 'до ' + d['deadline']), ('Отгрузка', str(data.get('shipment') or '').strip() or d['shipment']),
-            ('Кровля', 'входит' if d['roof'] else 'не входит'),
-            ('Доп. работы', ', '.join(x['name'] for x in d['extras']) or 'нет')]
+    d = K.prepare(data, K.all_items(data, items))
+    paid = data.get('paid') or {}
+    comp = ''.join(f'<tr><td>{e(l)}</td><td class="num">{"− " + db.rub(-a) if a < 0 else db.rub(a)}</td></tr>' for l, a in d['price_rows'])
+    comp += f'<tr class="tot"><td>Цена договора</td><td class="num">{db.rub(d["price"])}</td></tr>'
+    pays, left = '', 0
+    for k, lab, when, amt in K.pay_schedule(data, items):
+        on = k in paid
+        left += 0 if on else amt
+        btn = (f'<form method="post" action="/contract/{ct["id"]}/paid" class="inl"><input type="hidden" name="csrf" value="{csrf}">'
+               f'<input type="hidden" name="key" value="{e(k)}"><input type="hidden" name="on" value="{"" if on else "1"}">'
+               + (f'<span class="paid-ok">✓ оплачено {e(paid[k])}</span> <button class="link small" title="Снять отметку">снять</button>' if on else
+                  '<button class="btn sm">Отметить оплату</button>') + '</form>')
+        pays += (f'<tr class="{"paid" if on else ""}"><td><b>{e(lab)}</b><div class="muted small">{e(when)}</div></td>'
+                 f'<td class="num"><b>{db.rub(amt)}</b></td><td>{btn}</td></tr>')
+    pays += f'<tr class="tot"><td>Осталось получить</td><td class="num">{db.rub(left)}</td><td></td></tr>'
+    rows = [('Заказчик', d['fio']), ('Изготовление', K._deadline_text(d['deadline'])), ('Отгрузка', str(data.get('shipment') or '').strip() or d['shipment']),
+            ('Доставка', {'own': 'наша, в цене', 'carrier': 'перевозчик, оплачивает Заказчик', 'pickup': 'самовывоз'}[d['delivery_mode']]),
+            ('Сборка', 'входит' if d['assembly'] else 'не входит'),
+            ('Кровельные работы', ('входят, срок ' + d['roof_deadline']) if d['roof'] else 'не входят')]
     blanks = [lab for k, lab, req in K.FIELDS if req and not str(data.get(k) or '').strip()]
     warn = (f'<p class="warn">Не заполнено: {e(", ".join(blanks))}. В документе на этих местах линии — впишите от руки '
             f'или <a href="/contract/new?from={ct["id"]}">дополните</a>.</p>' if blanks else '')
     body = f'''<a class="back" href="/c/{cl["id"]}">← Карточка клиента</a>
-<h1>Договор № {e(ct["number"])} готов</h1>
+<h1>Договор № {e(ct["number"])}</h1>
 <p class="hint">{e(cl["name"])} · {e(db.fmt_dt(ct["updated"] or ct["created"]))} · составил {e(ct["user_name"] or "")}</p>{warn}
-<div class="grid2"><section class="panel"><header class="ph"><h2>Документы</h2></header><div class="pb">
+<div class="grid2"><div><section class="panel"><header class="ph"><h2>Документы</h2></header><div class="pb">
 <p>Файлы Word (.docx) — можно открыть, поправить и распечатать.</p>
 <div class="row"><a class="btn primary" href="/contract/{ct["id"]}.docx" download>📄 Скачать договор</a>{max_button(cl["phone"] or "", cl["max_link"] if "max_link" in cl.keys() else "")}</div>
 <div class="tf-l">Акты — отдельными документами, под этого клиента:</div><div class="row">{acts}</div>
 <div class="row"><a class="btn" href="/contract/new?from={ct["id"]}">✎ Изменить договор</a><a class="btn" href="/c/{cl["id"]}">Карточка клиента</a></div>
 </div></section>
+<section class="panel"><header class="ph"><h2>Оплаты</h2><span class="muted small">отметки попадут в историю клиента</span></header><div class="pb">
+<table class="tbl ct-pays">{pays}</table></div></section></div>
+<div><section class="panel"><header class="ph"><h2>Состав цены</h2><span class="muted small">п. 2.1 договора</span></header><div class="pb">
+<table class="tbl ct-comp">{comp}</table></div></section>
 <section class="panel"><header class="ph"><h2>Кратко</h2></header><div class="pb"><table class="tbl">
-{"".join(f"<tr><td>{e(k)}</td><td>{e(str(v))}</td></tr>" for k, v in rows)}</table></div></section></div>'''
+{"".join(f"<tr><td>{e(k)}</td><td>{e(str(v))}</td></tr>" for k, v in rows)}</table></div></section></div></div>'''
     return page(f'Договор № {ct["number"]}', body, active='', csrf=csrf, user=me, **kw)
