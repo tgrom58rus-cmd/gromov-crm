@@ -7,7 +7,6 @@ import os
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import quote
 
 from aiohttp import web
 
@@ -358,17 +357,39 @@ async def kp_pdf(request):
 # ---------------------------------------------------------------- настройки
 async def settings(request):
     me = request['user']
-    code = request.query.get('code', '')
     bot_name = request.app.get('bot_username', '')
-    link = f'https://t.me/{bot_name}?start={code}' if code and bot_name else ''
+    code = db.tg_code(me['id']) if bot_name and not me['tg_chat'] else ''
+    link = f'https://t.me/{bot_name}?start={code}' if code else ''
     k = kw(request)
     k['tgwarn'] = False
-    return html(ui.settings_page(db.users(active_only=False), me, bot_name=bot_name, code_link=link, **k))
+    return html(ui.settings_page(db.users(active_only=False), me, bot_name=bot_name, code_link=link, code=code, **k))
+
+
+async def tg_status(request):
+    u = db.user(request['user']['id'])
+    return web.json_response({'linked': bool(u and u['tg_chat'])}, headers={'Cache-Control': 'no-store'})
+
+
+async def tg_qr(request):
+    """QR-код ссылки на бот — удобно отсканировать телефоном, если CRM открыта на компьютере."""
+    from reportlab.graphics import renderSVG
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+    bot_name = request.app.get('bot_username', '')
+    if not bot_name:
+        raise web.HTTPNotFound()
+    w = QrCodeWidget(f'https://t.me/{bot_name}?start={db.tg_code(request["user"]["id"])}')
+    b = w.getBounds()
+    size = 200
+    d = Drawing(size, size, transform=[size / (b[2] - b[0]), 0, 0, size / (b[3] - b[1]), 0, 0])
+    d.add(w)
+    return web.Response(body=renderSVG.drawToString(d).encode(), content_type='image/svg+xml', headers={'Cache-Control': 'no-store'})
 
 
 async def settings_tg(request):
-    code = db.tg_code(request['user']['id'])
-    raise web.HTTPSeeOther('/settings?code=' + code + '&ok=' + quote('Нажмите «Открыть бот и подключить», затем «Старт» в Telegram'))
+    """Отвязать текущий Telegram, чтобы подключить другой аккаунт."""
+    db.unlink_tg(request['user']['id'])
+    raise web.HTTPSeeOther('/settings#tg')
 
 
 async def settings_password(request):
@@ -432,6 +453,7 @@ async def health(request):
     return web.json_response({'status': 'ok', 'telegram': request.app.get('bot_status', 'disabled'),
                               'api_key_set': bool(os.getenv('CRM_API_KEY', '').strip()),
                               'telegram_linked': len(db.tg_users()),
+                              'telegram_last_try': (lambda v: __import__('json').loads(v) if v else None)(db.meta_get('tg_last_try')),
                               'last_lead_min_ago': ago(db.meta_get('last_lead')),
                               'last_rejected_min_ago': ago(_STATE.get('lead_rejected'))})
 
@@ -458,7 +480,7 @@ def make_app():
     r.add_post('/t/{id:\\d+}/done', task_done)
     r.add_get('/clients/new', new_get); r.add_post('/clients/new', new_post)
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
-    r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_post('/settings/password', settings_password)
+    r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
     r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)

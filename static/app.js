@@ -26,7 +26,7 @@
       return;
     }
     var cp = e.target.closest('[data-copy]');
-    if (cp) { copy(cp.dataset.copy).then(function () { toast('Номер скопирован'); }); return; }
+    if (cp) { copy(cp.dataset.copy).then(function () { toast(cp.classList.contains('tg-code') ? 'Код скопирован — вставьте его в чат с ботом' : 'Скопировано'); }); return; }
     var tg = e.target.closest('[data-toggle]');
     if (tg) {
       var box = document.getElementById(tg.dataset.toggle), info = document.getElementById('info-box');
@@ -174,6 +174,15 @@
     hl();
   }
 
+  // настройки: ждём подключения Telegram и сразу показываем результат
+  if (document.getElementById('tg-box')) {
+    var tgPoll = setInterval(function () {
+      fetch('/ui/tg-status', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {
+        if (j.linked) { clearInterval(tgPoll); location.href = '/settings?ok=' + encodeURIComponent('✅ Telegram подключён!'); }
+      }).catch(function () {});
+    }, 3000);
+    setTimeout(function () { clearInterval(tgPoll); var w = document.getElementById('tg-wait'); if (w) w.textContent = 'Если бот не ответил — обновите страницу и отправьте код ещё раз.'; }, 600000);
+  }
   // flash-сообщение исчезает, параметр ok убираем из адреса
   var f = document.querySelector('.flash');
   if (f) {

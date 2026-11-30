@@ -81,15 +81,14 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
                f'<span class="avatar" title="{e(user["name"])}">{e(initials(user["name"]))}</span><span class="who-n desk">{e(user["name"])}</span>'
                '<button class="link">Выйти</button></form></header>')
         if tgwarn:
-            banner = (f'<form class="tgwarn" method="post" action="/settings/tg" target="_blank">{hidden(csrf)}'
-                      '<span>🔔 <b>Подключите Telegram</b> — туда будут приходить новые заявки и напоминания о задачах.</span>'
-                      '<button class="btn sm primary">Подключить</button></form>')
+            banner = ('<div class="tgwarn"><span>🔔 <b>Подключите Telegram</b> — туда будут приходить новые заявки и напоминания о задачах.</span>'
+                      '<a class="btn sm primary" href="/settings#tg">Подключить</a></div>')
     fl = f'<div class="flash">{e(flash)}</div>' if flash else ''
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=20"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=20"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=21"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=21"></script></body></html>'''
 
 
 def login_page(error=''):
@@ -471,19 +470,28 @@ def stats_page(s, me, csrf, **kw):
     return page('Статистика', body, active='stats', csrf=csrf, user=me, **kw)
 
 
-def settings_page(users, me, csrf, bot_name='', code_link='', **kw):
+def settings_page(users, me, csrf, bot_name='', code_link='', code='', **kw):
     is_admin = me['role'] == 'admin'
     if me['tg_chat']:
-        tg = '<p class="ok-line">✓ Telegram подключён — новые заявки и напоминания приходят в бот.</p>'
+        tg = ('<p class="ok-line">✓ Telegram подключён — новые заявки и напоминания приходят в бот'
+              + (f' @{e(bot_name)}' if bot_name else '') + '.</p>'
+              f'<form method="post" action="/settings/tg">{hidden(csrf)}<button class="btn sm">Подключить другой Telegram</button></form>')
+    elif not bot_name:
+        tg = '<p class="warn">Служебный бот ещё не настроен (нет токена CRM_BOT_TOKEN).</p>'
     else:
-        tg = '<p class="warn">Telegram не подключён. Подключите, чтобы получать новые заявки и напоминания о задачах.</p>'
-    if bot_name:
-        label = 'Переподключить' if me['tg_chat'] else 'Подключить'
-        tg += (f'<a class="btn primary" href="{e(code_link)}" target="_blank" rel="noopener">Открыть бот и подключить</a>' if code_link else
-               f'<form method="post" action="/settings/tg" target="_blank">{hidden(csrf)}<button class="btn primary">{label} Telegram</button></form>')
-        tg += f'<p class="muted small">Откроется бот @{e(bot_name)} — нажмите в нём «Старт» (или «Запустить»).</p>'
-    else:
-        tg += '<p class="muted">Служебный бот ещё не настроен (нет токена CRM_BOT_TOKEN).</p>'
+        pretty = f'{code[:3]} {code[3:]}' if code else ''
+        tg = f'''<div class="tg-link" id="tg-box">
+<p class="warn">Telegram не подключён — новые заявки и напоминания о задачах сейчас никуда не приходят.</p>
+<div class="tg-steps">
+ <div class="tg-step"><b>1</b><div>Откройте нашего бота <b>@{e(bot_name)}</b>:<br>
+  <a class="btn primary" href="{e(code_link)}" target="_blank" rel="noopener">Открыть @{e(bot_name)}</a>
+  <span class="muted small">или найдите его в поиске Telegram</span></div></div>
+ <div class="tg-step"><b>2</b><div>Отправьте боту этот код (просто сообщением):
+  <button type="button" class="tg-code copy" data-copy="{e(code)}" title="Скопировать">{e(pretty)} <small>⧉</small></button></div></div>
+ <div class="tg-step"><b>3</b><div>Бот ответит <b>«✅ Готово»</b>, а здесь появится зелёная галочка.</div></div>
+</div>
+<div class="tg-qr"><img src="/settings/tg-qr.svg" width="150" height="150" alt="QR-код для телефона"><span class="muted small">CRM открыта на компьютере?<br>Наведите камеру телефона.</span></div>
+<p class="tg-wait muted small" id="tg-wait">⏳ Жду подключения…</p></div>'''
     rows = ''
     for u in users:
         act = ''
@@ -502,6 +510,6 @@ def settings_page(users, me, csrf, bot_name='', code_link='', **kw):
             + panel('Добавить сотрудника', add + '<p class="muted small">Логин — латиницей. Сотрудник потом сам подключает свой Telegram в «Настройках».</p>', '+')) if is_admin else ''
     pw = (f'<form method="post" action="/settings/password" class="fields">{hidden(csrf)}'
           '<label>Новый пароль<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn primary">Сменить</button></form>')
-    body = (f'<h1>Настройки</h1><div class="grid2"><div>{panel("Telegram-уведомления", tg, "🔔", "", "z-tg")}{panel("Сменить пароль", pw, "🔒")}</div>'
+    body = (f'<h1>Настройки</h1><div class="grid2"><div>{panel("Telegram-уведомления", tg, "🔔", "", "z-tg", "tg")}{panel("Сменить пароль", pw, "🔒")}</div>'
             f'<div>{team}</div></div>')
     return page('Настройки', body, active='settings', csrf=csrf, user=me, **kw)

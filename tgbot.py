@@ -3,6 +3,7 @@
 Только для сотрудников: чат привязывается к пользователю CRM по одноразовому коду (Настройки → Подключить Telegram).
 """
 import asyncio
+import json
 import html
 import logging
 import os
@@ -103,19 +104,44 @@ def when(code):
 
 
 # ---------------------------------------------------------------- команды и кнопки
+def _diag(kind, ok):
+    try:
+        db.meta_set('tg_last_try', json.dumps({'t': db.now(), 'kind': kind, 'ok': bool(ok)}))
+    except Exception:
+        pass
+
+
+async def _try_link(message: Message, code, kind):
+    u = db.link_tg(code, message.chat.id)
+    _diag(kind, u)
+    if u:
+        log.info('Telegram linked for user %s via %s', u['id'], kind)
+        await message.answer(f'✅ Готово, {html.escape(u["name"])}! Telegram подключён к CRM.\n'
+                             'Сюда будут приходить новые заявки и напоминания о задачах.\n\n/tasks — задачи на сегодня.', parse_mode='HTML')
+        return True
+    await message.answer('Код не подошёл. Откройте в CRM «Настройки» → блок «Telegram-уведомления» и отправьте сюда 6 цифр, которые там написаны.')
+    return False
+
+
 @dp.message(CommandStart())
 async def start(message: Message):
     parts = (message.text or '').split(maxsplit=1)
-    if len(parts) == 2:
-        u = db.link_tg(parts[1].strip(), message.chat.id)
-        if u:
-            return await message.answer(f'Готово, {html.escape(u["name"])}! Сюда будут приходить новые заявки и напоминания о задачах.\n\n'
-                                        'Команды: /tasks — задачи на сегодня.', parse_mode='HTML')
-        return await message.answer('Код устарел. В CRM откройте «Настройки» → «Подключить Telegram» ещё раз.')
+    if len(parts) == 2 and parts[1].strip():
+        return await _try_link(message, parts[1], 'link')
+    _diag('start-no-code', False)
     u = db.user_by_chat(message.chat.id)
     if u:
         return await message.answer(f'Вы подключены как {html.escape(u["name"])}. /tasks — задачи на сегодня.', parse_mode='HTML')
-    await message.answer('Это служебный бот CRM «Громов Лес». Подключение: в CRM → «Настройки» → «Подключить Telegram».')
+    await message.answer('Это служебный бот CRM «Громов Лес».\n\n'
+                         'Чтобы подключиться, <b>отправьте сюда 6 цифр</b> из CRM: «Настройки» → блок «Telegram-уведомления».',
+                         parse_mode='HTML')
+
+
+@dp.message(F.text.regexp(r'^\s*(?:/start\s+)?[0-9a-fA-F][0-9a-fA-F\s]{4,10}\s*$'))
+async def code_msg(message: Message):
+    """Код можно просто прислать сообщением — на случай, если Telegram не передал его из ссылки."""
+    code = (message.text or '').replace('/start', '')
+    await _try_link(message, code, 'text')
 
 
 @dp.message(Command('tasks'))
@@ -140,6 +166,15 @@ async def strip(cb, note):
                                    reply_markup=None, disable_web_page_preview=True)
     except Exception:
         pass
+
+
+@dp.message(F.text)
+async def other_text(message: Message):
+    if db.user_by_chat(message.chat.id):
+        return await message.answer('Команды: /tasks — задачи на сегодня. Работа с клиентами — на сайте CRM.')
+    _diag('other-text', False)
+    await message.answer('Чтобы подключить уведомления, отправьте сюда <b>6 цифр</b> из CRM: «Настройки» → «Telegram-уведомления».',
+                         parse_mode='HTML')
 
 
 @dp.callback_query(F.data.startswith('take:'))

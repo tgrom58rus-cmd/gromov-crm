@@ -282,3 +282,14 @@ li.warn{margin-bottom:8px}
 .t-cl{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.t-stage{background:#efe8da;border-radius:6px;padding:0 6px;margin:0}
 .pb>.tasks:last-child,.pb>.tasks{margin-bottom:0}form.inline{display:inline}.cc-stat .btn.sm{margin-top:2px}
 .kpi-strip .k{justify-content:center}
+/* подключение Telegram */
+.tg-link{display:grid;grid-template-columns:1fr auto;gap:12px 18px}.tg-link .warn,.tg-link .tg-wait{grid-column:1/-1;margin:0}
+.tg-steps{display:flex;flex-direction:column;gap:12px}
+.tg-step{display:flex;gap:12px;align-items:flex-start}.tg-step>b{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:#f5ecd9;display:grid;place-items:center;font-size:14px}
+.tg-step>div{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.tg-code{font-size:30px;font-weight:700;letter-spacing:.12em;color:var(--ink);background:#fff;border:2px dashed var(--bronze);border-radius:12px;padding:6px 16px}
+.tg-code small{font-size:14px;color:var(--muted);letter-spacing:0}
+.tg-qr{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}.tg-qr img{background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px}
+@media (max-width:900px){.tg-link{grid-template-columns:1fr}.tg-qr{display:none}}
+.tg-step>div{display:block;padding-top:3px}.tg-step .btn{margin:8px 0 4px}.tg-step .muted.small{display:block}.tg-code{display:inline-block;margin-top:8px}
+.tg-code{display:table}

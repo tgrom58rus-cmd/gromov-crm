@@ -200,13 +200,23 @@ def set_active(uid, active):
 
 
 def tg_code(uid):
-    code = secrets.token_hex(4)
+    """Код привязки Telegram: 6 цифр, не меняется при повторных нажатиях (чтобы старая ссылка не «протухала»)."""
     with conn() as c:
+        r = c.execute('SELECT tg_code FROM users WHERE id=?', (uid,)).fetchone()
+        if r and r['tg_code'] and r['tg_code'].isdigit() and len(r['tg_code']) == 6:
+            return r['tg_code']
+        while True:
+            code = f'{secrets.randbelow(900000) + 100000}'
+            if not c.execute('SELECT 1 FROM users WHERE tg_code=?', (code,)).fetchone():
+                break
         c.execute('UPDATE users SET tg_code=? WHERE id=?', (code, uid))
     return code
 
 
 def link_tg(code, chat_id):
+    code = re.sub(r'\s', '', str(code or '')).lower()
+    if not code:
+        return None
     with conn() as c:
         u = c.execute('SELECT * FROM users WHERE tg_code=? AND active=1', (code,)).fetchone()
         if not u:
@@ -214,6 +224,11 @@ def link_tg(code, chat_id):
         c.execute('UPDATE users SET tg_chat=NULL WHERE tg_chat=?', (chat_id,))
         c.execute('UPDATE users SET tg_chat=?, tg_code=NULL WHERE id=?', (chat_id, u['id']))
         return u
+
+
+def unlink_tg(uid):
+    with conn() as c:
+        c.execute('UPDATE users SET tg_chat=NULL WHERE id=?', (uid,))
 
 
 def user_by_chat(chat_id):
