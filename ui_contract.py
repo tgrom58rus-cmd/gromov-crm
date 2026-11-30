@@ -9,11 +9,35 @@ from ui import max_button, page
 REQ = {k for k, _, req in K.FIELDS if req}
 
 
-def _inp(name, label, v, req=None, ph='', cls='', typ='text', extra=''):
+def _inp(name, label, v, req=None, ph='', cls='', typ='text', extra='', chips=''):
     req = (name in REQ) if req is None else req
     star = ' <i class="req">*</i>' if req else ''
-    return (f'<label class="{cls}"><span>{e(label)}{star}</span><input type="{typ}" name="{name}" value="{e(str(v or ""))}"'
-            f'{" required" if req else ""} placeholder="{e(ph)}"{extra}></label>')
+    lab = (f'<label class="{"" if chips else cls}"><span>{e(label)}{star}</span><input type="{typ}" name="{name}" value="{e(str(v or ""))}"'
+           f'{" required" if req else ""} placeholder="{e(ph)}"{extra}></label>')
+    return f'<div class="fld {cls}">{lab}{chips}</div>' if chips else lab
+
+
+def _chips(for_id, items, date='', prefix='', cls=''):
+    """Быстрые кнопки под полем: (подпись, текст) — подставить; (подпись, {'days': N}) — дата договора + N дней;
+    (подпись, {'now': N}) — сегодня + N дней; (подпись, {'copy': id}) — скопировать из другого поля. date — подпись кнопки-календаря."""
+    out = ''
+    for lab, val in items:
+        if isinstance(val, dict):
+            k, x = next(iter(val.items()))
+            out += f'<button type="button" class="chip" data-{k}="{e(str(x))}">{e(lab)}</button>'
+        else:
+            out += f'<button type="button" class="chip" data-txt="{e(val)}">{e(lab)}</button>'
+    if date:
+        out += f'<label class="chip dl-date">📅 {e(date)} <input type="date" tabindex="-1"></label>'
+    return f'<div class="chips dl-chips {cls}" data-for="{for_id}" data-prefix="{e(prefix)}">{out}</div>'
+
+
+PASSPORT_BY = ['УМВД России по Пензенской области', 'ГУ МВД России по Саратовской области', 'УМВД России по Ульяновской области',
+               'МВД по Республике Мордовия', 'ГУ МВД России по Самарской области', 'ГУ МВД России по г. Москве',
+               'ГУ МВД России по Московской области', 'УМВД России по Тамбовской области', 'ГУ МВД России по Нижегородской области',
+               'МВД по Республике Татарстан', 'ГУ МВД России по Волгоградской области', 'УМВД России по Рязанской области']
+SHIP_DEFAULT = 'в течение 10 дней после изготовления'
+ROOF_DL_DEFAULT = 'в течение 20 рабочих дней после сборки'
 
 
 def _extra_row(x):
@@ -89,18 +113,21 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <div class="grid2"><div>
 <section class="panel"><header class="ph"><h2>Заказчик</h2></header><div class="pb"><div class="fields">
 {_inp("fio", "ФИО полностью", v.get("fio"), ph="Иванов Иван Иванович", cls="full")}
-{_inp("birth", "Дата рождения", v.get("birth"), ph="дд.мм.гггг")}
+{_inp("birth", "Дата рождения", v.get("birth"), ph="дд.мм.гггг", extra=' data-mask="date" inputmode="numeric" maxlength="10"')}
 {_inp("phone", "Телефон", v.get("phone"), ph="+7…")}
-{_inp("passport", "Паспорт: серия и номер", v.get("passport"), ph="5600 123456")}
-{_inp("passport_date", "Дата выдачи", v.get("passport_date"), ph="дд.мм.гггг")}
-{_inp("passport_by", "Кем выдан", v.get("passport_by"), ph="УМВД России по …", cls="full")}
-{_inp("reg_addr", "Адрес регистрации", v.get("reg_addr"), cls="full")}
+{_inp("passport", "Паспорт: серия и номер", v.get("passport"), ph="5600 123456", extra=' data-mask="passport" inputmode="numeric" maxlength="11"')}
+{_inp("passport_date", "Дата выдачи", v.get("passport_date"), ph="дд.мм.гггг", extra=' data-mask="date" inputmode="numeric" maxlength="10"')}
+{_inp("passport_by", "Кем выдан", v.get("passport_by"), ph="начните вводить — появятся подсказки", cls="full", extra=' list="ct-pby" id="ct-pby-in" autocomplete="off"',
+      chips=_chips("ct-pby-in", list(zip(("Пензенская обл.", "Саратовская обл.", "Ульяновская обл.", "Мордовия", "Самарская обл."), PASSPORT_BY[:5]))))}
+<datalist id="ct-pby">{"".join(f'<option value="{e(x)}">' for x in PASSPORT_BY)}</datalist>
+{_inp("reg_addr", "Адрес регистрации", v.get("reg_addr"), cls="full", ph="обл., город / село, улица, дом, кв.", extra=' id="ct-reg"',
+      chips=_chips("ct-reg", [("= адрес объекта", {"copy": "ct-obj"})]))}
 </div></div></section>
 
 <section class="panel"><header class="ph"><h2>Сруб, доставка, сборка</h2></header><div class="pb">
 <table class="tbl">{items_html}</table>
 <div class="fields">
-{_inp("wood", "Порода дерева", v.get("wood") or "сосна")}
+{_inp("wood", "Порода дерева", v.get("wood") or "сосна", extra=' id="ct-wood"', chips=_chips("ct-wood", [("сосна", "сосна"), ("ель", "ель"), ("сосна или ель", "сосна или ель"), ("лиственница", "лиственница")]))}
 {_inp("extra", "Дополнительно к параметрам сруба", v.get("extra"), req=False, ph="например: первый венец дубовый")}
 </div>
 <div class="tf-l">Доставка</div><div class="seg">{seg}</div>
@@ -108,7 +135,8 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("delivery_cost", "Стоимость доставки, ₽", v.get("delivery_cost"), req=False, extra=' inputmode="numeric" id="ct-dcost"')}
 <div class="full muted small" id="ct-dhint"></div>
 <label class="check-row"><input type="checkbox" name="assembly" value="1"{" checked" if str(v.get("assembly")) in ("1", "on") else ""}> Сборка на участке заказчика</label>
-{_inp("obj_addr", "Адрес объекта (доставка / сборка)", v.get("obj_addr"), cls="full")}</div>
+{_inp("obj_addr", "Адрес объекта (доставка / сборка)", v.get("obj_addr"), cls="full", ph="обл., район, село / СНТ, участок", extra=' id="ct-obj"',
+      chips=_chips("ct-obj", ([(cl["city"], cl["city"])] if cl["city"] else []) + [("= адрес регистрации", {"copy": "ct-reg"})]))}</div>
 </div></section>
 
 <section class="panel"><header class="ph"><h2>Кровельные работы</h2><span class="muted small">стропильная система и обрешётка · покрытие делает клиент</span></header><div class="pb">
@@ -125,10 +153,10 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <div class="fields">
 {_inp("roof_price", "Стоимость кровельных работ, ₽", v.get("roof_price"), req=False, extra=' inputmode="numeric" id="ct-roof-price"')}
 <div class="muted small" id="ct-roof-hint"></div>
-{_inp("roof_type", "Тип и форма крыши", v.get("roof_type") or "двускатная", req=False, ph="двускатная")}
+{_inp("roof_type", "Тип и форма крыши", v.get("roof_type") or "двускатная", req=False, ph="двускатная", extra=' id="ct-rtype"', chips=_chips("ct-rtype", [("двускатная", "двускатная")]))}
 {_inp("roof_more", "Что ещё входит", v.get("roof_more"), req=False, ph="например: подшивка карнизов", cls="full")}
-{_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline"), req=False, ph="дата или «в течение 20 рабочих дней после сборки»", cls="full", extra=' id="ct-rdl"')}
-<div class="full chips dl-chips" data-for="ct-rdl"><button type="button" class="chip" data-txt="в течение 10 рабочих дней после сборки">10 раб. дней после сборки</button><button type="button" class="chip" data-txt="в течение 20 рабочих дней после сборки">20 раб. дней после сборки</button><button type="button" class="chip" data-txt="в течение 30 рабочих дней после сборки">30 раб. дней после сборки</button><label class="chip dl-date">📅 до даты <input type="date" data-for="ct-rdl"></label></div>
+{_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline") or ROOF_DL_DEFAULT, req=False, ph="дата или «в течение 20 рабочих дней после сборки»", cls="full", extra=' id="ct-rdl"',
+      chips=_chips("ct-rdl", [(f"{d} раб. дней после сборки", f"в течение {d} рабочих дней после сборки") for d in (10, 20, 30)], "до даты", "до "))}
 </div><div class="tf-l">Пиломатериалы для крыши</div><div class="seg">{rseg}</div></div>
 </div></section>
 </div><div>
@@ -152,11 +180,14 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 {_inp("advance", "Аванс, ₽", v.get("advance"), extra=' inputmode="numeric" id="ct-adv"')}
 <input type="hidden" name="srub_cost" value="{srub}">
 <div class="full" id="ct-calc"></div>
-{_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026", extra=' id="ct-dl"')}
-{_inp("shipment", "Отгрузка / доставка", v.get("shipment"), ph="ориентировочно в мае 2027 г.")}
-{_inp("number", "Номер договора", v.get("number"))}
-{_inp("date", "Дата договора", v.get("date"), ph="дд.мм.гггг", extra=' id="ct-date"')}
-<div class="full chips dl-chips" data-for="ct-dl"><span class="muted small">Изготовление:</span><button type="button" class="chip" data-days="30">+30 дней</button><button type="button" class="chip" data-days="45">+45 дней</button><button type="button" class="chip" data-days="60">+60 дней</button><button type="button" class="chip" data-days="90">+90 дней</button><label class="chip dl-date">📅 дата <input type="date" data-for="ct-dl"></label></div>
+{_inp("deadline", "Срок изготовления — до", v.get("deadline"), ph="30.12.2026", extra=' id="ct-dl" data-mask="date" inputmode="numeric" maxlength="10"',
+      chips=_chips("ct-dl", [(f"+{d} дней", {"days": d}) for d in (30, 45, 60, 90)], "дата"))}
+{_inp("shipment", "Отгрузка / доставка", v.get("shipment") or SHIP_DEFAULT, ph="в течение 10 дней после изготовления", extra=' id="ct-ship"',
+      chips=_chips("ct-ship", [("сразу после изготовления", "сразу после изготовления"), ("10 дней после", "в течение 10 дней после изготовления"),
+                               ("30 дней после", "в течение 30 дней после изготовления")], "до даты", "до ", "ship-chips"))}
+{_inp("number", "Номер договора", v.get("number"), extra=' id="ct-num"', chips='<div class="muted small">следующий по порядку — подставлен сам</div>')}
+{_inp("date", "Дата договора", v.get("date"), ph="дд.мм.гггг", extra=' id="ct-date" data-mask="date" inputmode="numeric" maxlength="10"',
+      chips=_chips("ct-date", [("сегодня", {"now": 0}), ("завтра", {"now": 1})], "дата"))}
 </div></div></section>
 
 <section class="panel"><div class="pb">{stage_cb}
@@ -315,18 +346,46 @@ JS = r'''
   // сроки: кнопки «+30 дней» (от даты договора), готовые формулировки и выбор даты
   function pd(s){var m=String(s||'').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);return m?new Date(+m[3],+m[2]-1,+m[1]):new Date();}
   function ds(d){return ('0'+d.getDate()).slice(-2)+'.'+('0'+(d.getMonth()+1)).slice(-2)+'.'+d.getFullYear();}
-  document.querySelectorAll('.dl-chips').forEach(function(box){
-    var tgt=$(box.dataset.for);
+  function mark(box){ var v=$(box.dataset.for).value.trim(); box.querySelectorAll('button.chip').forEach(function(b){ b.classList.toggle('on', !!b.dataset.txt && b.dataset.txt===v); }); }
+  function put(tgt,v){ tgt.value=v; tgt.dispatchEvent(new Event('input',{bubbles:true})); }
+  function chipBox(box){
+    var tgt=$(box.dataset.for); if(!tgt) return;
     box.addEventListener('click',function(ev){
       var b=ev.target.closest('button'); if(!b) return;
-      if(b.dataset.days){ var d=pd($('ct-date').value); d.setDate(d.getDate()+(+b.dataset.days)); tgt.value=ds(d); }
-      else if(b.dataset.txt) tgt.value=b.dataset.txt;
-      tgt.dispatchEvent(new Event('input',{bubbles:true}));
+      if(b.dataset.days){ var d=pd($('ct-date').value); d.setDate(d.getDate()+(+b.dataset.days)); put(tgt,ds(d)); }
+      else if(b.dataset.now!==undefined){ var t=new Date(); t.setDate(t.getDate()+(+b.dataset.now)); put(tgt,ds(t)); }
+      else if(b.dataset.copy){ var src=$(b.dataset.copy); if(src&&src.value.trim()) put(tgt,src.value.trim()); else if(src) src.focus(); }
+      else if(b.dataset.txt) put(tgt,b.dataset.txt);
+      mark(box);
     });
+    box.querySelectorAll('label.dl-date').forEach(function(l){ l.addEventListener('click',function(ev){
+      var di=l.querySelector('input'); ev.preventDefault();
+      var cur=String(tgt.value).match(/(\d{2})\.(\d{2})\.(\d{4})/); if(cur) di.value=cur[3]+'-'+cur[2]+'-'+cur[1];
+      try{ di.showPicker(); }catch(e){ di.focus(); di.click(); }
+    }); });
     box.querySelectorAll('input[type=date]').forEach(function(di){di.addEventListener('change',function(){
-      if(!di.value) return; var p=di.value.split('-'), v=p[2]+'.'+p[1]+'.'+p[0];
-      tgt.value=(tgt.id==='ct-rdl'?'до ':'')+v; tgt.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!di.value) return; var p=di.value.split('-'); put(tgt,(box.dataset.prefix||'')+p[2]+'.'+p[1]+'.'+p[0]); mark(box);
     });});
+    tgt.addEventListener('input',function(){mark(box);}); mark(box);
+  }
+  document.querySelectorAll('.dl-chips').forEach(chipBox);
+  // отгрузка: кнопки-месяцы — от месяца, в котором срок изготовления
+  var MON=['январе','феврале','марте','апреле','мае','июне','июле','августе','сентябре','октябре','ноябре','декабре'];
+  function shipMonths(){
+    var box=f.querySelector('.ship-chips'); if(!box) return;
+    box.querySelectorAll('.m-chip').forEach(function(x){x.remove();});
+    var d=pd($('ct-dl').value), cal=box.querySelector('.dl-date');
+    for(var i=0;i<3;i++){ var m=new Date(d.getFullYear(), d.getMonth()+i, 1), t='ориентировочно в '+MON[m.getMonth()]+' '+m.getFullYear()+' г.';
+      var b=document.createElement('button'); b.type='button'; b.className='chip m-chip'; b.dataset.txt=t; b.textContent='в '+MON[m.getMonth()]+(i?'':' (срок)'); box.insertBefore(b,cal); }
+    mark(box);
+  }
+  $('ct-dl').addEventListener('input',shipMonths); shipMonths();
+  // маски: даты дд.мм.гггг и паспорт «0000 000000» — точки и пробел ставятся сами
+  f.addEventListener('input',function(ev){
+    var t=ev.target, mk=t.dataset&&t.dataset.mask; if(!mk||(ev.inputType||'').indexOf('delete')===0) return;
+    var d=t.value.replace(/\D/g,'');
+    if(mk==='date'){ if(/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(t.value)) return; d=d.slice(0,8); t.value=d.length>4?d.slice(0,2)+'.'+d.slice(2,4)+'.'+d.slice(4):d.length>2?d.slice(0,2)+'.'+d.slice(2):d; }
+    if(mk==='passport'){ d=d.slice(0,10); t.value=d.length>4?d.slice(0,4)+' '+d.slice(4):d; }
   });
   // что уже отличается от расчёта при открытии — считаем своим значением
   if(rp.value) rp.dataset.manual=1;
