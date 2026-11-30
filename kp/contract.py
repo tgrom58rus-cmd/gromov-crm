@@ -227,8 +227,11 @@ def clauses(d):
             x['name'][:1].lower() + x['name'][1:] + (f": {x['desc']}" if x['desc'] else '') + ' — ' +
             (rub(x['price']) if x['price'] else 'входит в цену') for x in ex) + '.')
     s1 += ['Всё, что не указано в Договоре, в цену не входит, в частности: ' + '; '.join(exclusions(d)) + '.',
-           'Изображения и 3D-модель Сруба носят иллюстративный характер: форма, рисунок и цвет отдельных брёвен могут '
-           'от них отличаться.']
+           ('3D-модель Сруба (Приложение № 2) — пример и ориентир внешнего вида для ручной рубки. Обязательны параметры '
+            'п. 1.2; форма, диаметр и рисунок отдельных брёвен, вид и длина выпусков, цвет древесины могут отличаться от '
+            'модели и недостатком не являются.' if d.get('model') else
+            'Изображения и 3D-модель Сруба носят иллюстративный характер: форма, рисунок и цвет отдельных брёвен могут '
+            'от них отличаться.')]
     out = [('1. Предмет договора', _num(1, s1))]
 
     later = []
@@ -369,7 +372,8 @@ def clauses(d):
         '№ 152-ФЗ).',
         'Заказчик до подписания получил полную информацию о Срубе, свойствах древесины и ручной рубки, ' +
         ('объёме работ по крыше' if roof else 'отсутствии крыши в Договоре') +
-        ' и правилах эксплуатации (Приложение № 1 — Памятка).',
+        ' и правилах эксплуатации (Приложение № 1 — Памятка)' +
+        (', ознакомлен с 3D-моделью Сруба (Приложение № 2).' if d.get('model') else '.'),
         'Договор действует с даты подписания до исполнения обязательств; составлен в двух экземплярах, по одному для '
         'каждой Стороны.',
     ])))
@@ -668,11 +672,12 @@ def _new_doc():
     return doc
 
 
-def build_docx(data, r=None, items=None, model_png=None):
-    """Договор (.docx). model_png больше не используется — картинки в договоре нет."""
+def build_docx(data, r=None, items=None, model_png=None, model_url=''):
+    """Договор (.docx). model_png/model_url — 3D-модель Сруба: Приложение № 2 (ориентир для ручной рубки)."""
     items = all_items(data, items)
     d = prepare(data, items)
     d['spec'] = spec_line(r, data)
+    d['model'] = bool(model_png)
     doc = _new_doc()
     _footer(doc, d['number'])
     _p(doc, f"ДОГОВОР ПОДРЯДА № {d['number']}", 14, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
@@ -709,6 +714,23 @@ def build_docx(data, r=None, items=None, model_png=None):
             'Исполнитель не отвечает.', bold=True, before=4, after=10)
     _p(doc, 'С Памяткой ознакомлен(а), экземпляр получил(а):', after=10)
     _p(doc, f"Заказчик ____________________ / {d['fio_short']}", align=WD_ALIGN_PARAGRAPH.LEFT)
+
+    # Приложение 2 — 3D-модель (ориентир)
+    if model_png:
+        _page_break(doc)
+        _p(doc, f"Приложение № 2 к договору № {d['number']} от {d['date']}", 9.5, align=WD_ALIGN_PARAGRAPH.RIGHT, italic=True)
+        _p(doc, '3D-МОДЕЛЬ СРУБА — ОРИЕНТИР ДЛЯ РУЧНОЙ РУБКИ', 13, True, WD_ALIGN_PARAGRAPH.CENTER, before=6, after=6, color=GREEN)
+        pic = doc.add_paragraph(); pic.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        pic.add_run().add_picture(io.BytesIO(model_png), width=Cm(16.5))
+        if model_url:
+            _p(doc, f'Модель онлайн: {model_url}', 9, align=WD_ALIGN_PARAGRAPH.CENTER, after=6)
+        _p(doc, f"Параметры Сруба — п. 1.2 Договора: {d['spec']}.", after=4)
+        _p(doc, 'Модель — пример и ориентир внешнего вида. Сруб рубится вручную из натурального бревна, поэтому форма, '
+                'диаметр и рисунок отдельных брёвен, вид и длина выпусков, цвет древесины могут отличаться от модели и '
+                'недостатком не являются (пп. 1.5, 4.2 Договора).', after=12)
+        t = doc.add_table(rows=1, cols=2); _no_borders(t)
+        _cell(t.rows[0].cells[0], f"Исполнитель ____________ / {EXECUTOR['sign']}")
+        _cell(t.rows[0].cells[1], f"Заказчик ____________ / {d['fio_short']}", align=WD_ALIGN_PARAGRAPH.RIGHT)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

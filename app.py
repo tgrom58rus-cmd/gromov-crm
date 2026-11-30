@@ -662,9 +662,17 @@ def _surname(data):
 
 
 async def contract_docx(request):
-    from kp import contract as K
+    from kp import contract as K, render3d
     ct, data = _ct_load(request)
-    body = await asyncio.to_thread(K.build_docx, data, _ct_r(data), _ct_items(data))
+    r = _ct_r(data)
+    png, url = None, ''
+    if r:
+        try:  # 3D-модель — Приложение № 2 (ориентир для ручной рубки)
+            png = await asyncio.to_thread(render3d.result_png, r, 1200, 800)
+            url = render3d.site_url() + '/model?' + render3d.to_query(render3d.from_result(r))
+        except Exception:
+            log.exception('contract model render failed')
+    body = await asyncio.to_thread(K.build_docx, data, r, _ct_items(data), png, url)
     return _docx_response(body, f'Договор {ct["number"]} {_surname(data)}.docx')
 
 
