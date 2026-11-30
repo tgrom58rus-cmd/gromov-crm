@@ -416,4 +416,4 @@ def make_app():
 
 
 if __name__ == '__main__':
-    web.run_app(make_app(), host='0.0.0.0', port=int(os.getenv('PORT', '3000')), access_log=None)
+    web.run_app(make_app(), host='0.0.0.0', port=int(os.getenv('PORT', '80')), access_log=None)

@@ -66,9 +66,23 @@ def init():
             c.execute('ALTER TABLE quotes ADD COLUMN user_id INTEGER')
         login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
         password = os.getenv('CRM_ADMIN_PASSWORD', '')
-        if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+        name = os.getenv('CRM_ADMIN_NAME', '').strip()
+        row = c.execute('SELECT id FROM users WHERE login=?', (login,)).fetchone()
+        if password:
+            # пароль из секрета Amvera всегда главный: поменяли секрет → после перезапуска действует новый пароль
+            if row:
+                c.execute("UPDATE users SET pw=?, role='admin', active=1" + (', name=?' if name else '') + ' WHERE id=?',
+                          (hash_pw(password), *((name,) if name else ()), row['id']))
+            else:
+                c.execute('INSERT INTO users(login,name,pw,role,created) VALUES(?,?,?,?,?)',
+                          (login, name or 'Администратор', hash_pw(password), 'admin', time.time()))
+        elif not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+            import logging
+            import secrets as _s
+            tmp = _s.token_urlsafe(9)
             c.execute('INSERT INTO users(login,name,pw,role,created) VALUES(?,?,?,?,?)',
-                      (login, os.getenv('CRM_ADMIN_NAME', 'Администратор'), hash_pw(password or 'gromov'), 'admin', time.time()))
+                      (login, name or 'Администратор', hash_pw(tmp), 'admin', time.time()))
+            logging.getLogger('crm').warning('CRM_ADMIN_PASSWORD не задан. Временный вход: %s / %s', login, tmp)
 
 
 # ---------------------------------------------------------------- время и форматирование
