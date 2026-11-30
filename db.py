@@ -1,0 +1,457 @@
+"""База CRM «Громов Лес»: клиенты (сделки), расчёты, история, задачи, пользователи. SQLite на постоянном диске."""
+import hashlib
+import os
+import re
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DATA = Path(os.getenv('DATA_DIR', '/data' if Path('/data').exists() else str(Path(__file__).parent / 'data')))
+DATA.mkdir(parents=True, exist_ok=True)
+DB = DATA / 'crm.sqlite3'
+MSK = timezone(timedelta(hours=3))   # Москва без перехода на летнее время
+
+STAGES = [
+    ('new', 'Новая заявка'), ('contacted', 'Связались'), ('discuss', 'Обсуждаем проект'),
+    ('quote', 'КП отправлено'), ('contract', 'Договор / предоплата'), ('production', 'Рубим'),
+    ('delivery', 'Доставка и сборка'), ('won', 'Сдано'), ('lost', 'Отказ'),
+]
+STAGE_NAMES = dict(STAGES)
+OPEN_STAGES = [k for k, _ in STAGES if k not in ('won', 'lost')]
+SOURCES = {'site': 'Сайт', 'telegram': 'Telegram', 'max': 'MAX', 'avito': 'Авито', 'phone': 'Звонок',
+           'referral': 'Рекомендация', 'other': 'Другое'}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, pw TEXT, role TEXT DEFAULT 'manager',
+  tg_chat INTEGER, tg_code TEXT, active INTEGER DEFAULT 1, created REAL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS clients(
+  id INTEGER PRIMARY KEY, name TEXT, phone TEXT, phone_norm TEXT, source TEXT DEFAULT 'other',
+  stage TEXT DEFAULT 'new', owner_id INTEGER, amount INTEGER DEFAULT 0, city TEXT DEFAULT '',
+  object TEXT DEFAULT '', comment TEXT DEFAULT '', lost_reason TEXT DEFAULT '',
+  created REAL, updated REAL, stage_changed REAL);
+CREATE INDEX IF NOT EXISTS ix_clients_phone ON clients(phone_norm);
+CREATE INDEX IF NOT EXISTS ix_clients_stage ON clients(stage);
+CREATE TABLE IF NOT EXISTS quotes(
+  id INTEGER PRIMARY KEY, client_id INTEGER, number TEXT, total INTEGER, summary TEXT, source TEXT, created REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_quotes ON quotes(client_id, number);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, client_id INTEGER, user_id INTEGER, kind TEXT, text TEXT, created REAL);
+CREATE INDEX IF NOT EXISTS ix_events_client ON events(client_id);
+CREATE TABLE IF NOT EXISTS tasks(
+  id INTEGER PRIMARY KEY, client_id INTEGER, user_id INTEGER, title TEXT, due REAL, done REAL,
+  notified REAL, created REAL, created_by INTEGER);
+CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks(done, due);
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+def conn():
+    c = sqlite3.connect(DB, timeout=10)
+    c.row_factory = sqlite3.Row
+    c.execute('PRAGMA journal_mode=WAL')
+    c.execute('PRAGMA foreign_keys=ON')
+    return c
+
+
+def init():
+    with conn() as c:
+        c.executescript(SCHEMA)
+        login = os.getenv('CRM_ADMIN_LOGIN', 'admin').strip().lower()
+        password = os.getenv('CRM_ADMIN_PASSWORD', '')
+        if not c.execute('SELECT 1 FROM users LIMIT 1').fetchone():
+            c.execute('INSERT INTO users(login,name,pw,role,created) VALUES(?,?,?,?,?)',
+                      (login, os.getenv('CRM_ADMIN_NAME', 'Администратор'), hash_pw(password or 'gromov'), 'admin', time.time()))
+
+
+# ---------------------------------------------------------------- время и форматирование
+def now():
+    return time.time()
+
+
+def msk(ts):
+    return datetime.fromtimestamp(ts, MSK)
+
+
+def fmt_dt(ts, with_time=True):
+    if not ts:
+        return ''
+    d = msk(ts)
+    today = datetime.now(MSK).date()
+    day = ('сегодня' if d.date() == today else 'завтра' if d.date() == today + timedelta(days=1)
+           else 'вчера' if d.date() == today - timedelta(days=1) else d.strftime('%d.%m.%Y'))
+    return f'{day} {d:%H:%M}' if with_time else day
+
+
+def parse_local(value):
+    """'2026-12-01T10:00' (время МСК из формы) → timestamp."""
+    try:
+        return datetime.strptime(value.strip()[:16], '%Y-%m-%dT%H:%M').replace(tzinfo=MSK).timestamp()
+    except (ValueError, AttributeError):
+        return None
+
+
+def at_msk(days=0, hour=None, minute=0, plus_hours=0):
+    d = datetime.now(MSK)
+    if plus_hours:
+        return (d + timedelta(hours=plus_hours)).timestamp()
+    d = (d + timedelta(days=days)).replace(hour=hour if hour is not None else d.hour, minute=minute, second=0, microsecond=0)
+    return d.timestamp()
+
+
+def rub(n):
+    return f'{int(n or 0):,}'.replace(',', ' ') + ' ₽'
+
+
+def norm_phone(phone):
+    digits = re.sub(r'\D', '', phone or '')
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+# ---------------------------------------------------------------- пользователи и сессии
+def hash_pw(password, salt=None):
+    salt = salt or secrets.token_hex(8)
+    return salt + '$' + hashlib.pbkdf2_hmac('sha256', password.encode(), salt.encode(), 200_000).hex()
+
+
+def check_pw(password, stored):
+    try:
+        salt, _ = stored.split('$', 1)
+    except (ValueError, AttributeError):
+        return False
+    return secrets.compare_digest(hash_pw(password, salt), stored)
+
+
+def login(login_, password):
+    with conn() as c:
+        u = c.execute('SELECT * FROM users WHERE login=? AND active=1', (login_.strip().lower(),)).fetchone()
+        if not u or not check_pw(password, u['pw']):
+            return None
+        token = secrets.token_urlsafe(32)
+        c.execute('INSERT INTO sessions VALUES(?,?,?)', (token, u['id'], now()))
+        return token
+
+
+def session_user(token):
+    if not token:
+        return None
+    with conn() as c:
+        return c.execute('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND u.active=1 AND s.created>?',
+                         (token, now() - 60 * 86400)).fetchone()
+
+
+def logout(token):
+    with conn() as c:
+        c.execute('DELETE FROM sessions WHERE token=?', (token,))
+
+
+def users(active_only=True):
+    with conn() as c:
+        return c.execute('SELECT * FROM users' + (' WHERE active=1' if active_only else '') + ' ORDER BY id').fetchall()
+
+
+def user(uid):
+    with conn() as c:
+        return c.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
+
+
+def add_user(login_, name, password, role='manager'):
+    with conn() as c:
+        c.execute('INSERT INTO users(login,name,pw,role,created) VALUES(?,?,?,?,?)',
+                  (login_.strip().lower(), name.strip(), hash_pw(password), role, now()))
+
+
+def set_password(uid, password):
+    with conn() as c:
+        c.execute('UPDATE users SET pw=? WHERE id=?', (hash_pw(password), uid))
+        c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
+
+
+def set_active(uid, active):
+    with conn() as c:
+        c.execute('UPDATE users SET active=? WHERE id=?', (1 if active else 0, uid))
+        if not active:
+            c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
+
+
+def tg_code(uid):
+    code = secrets.token_hex(4)
+    with conn() as c:
+        c.execute('UPDATE users SET tg_code=? WHERE id=?', (code, uid))
+    return code
+
+
+def link_tg(code, chat_id):
+    with conn() as c:
+        u = c.execute('SELECT * FROM users WHERE tg_code=? AND active=1', (code,)).fetchone()
+        if not u:
+            return None
+        c.execute('UPDATE users SET tg_chat=NULL WHERE tg_chat=?', (chat_id,))
+        c.execute('UPDATE users SET tg_chat=?, tg_code=NULL WHERE id=?', (chat_id, u['id']))
+        return u
+
+
+def user_by_chat(chat_id):
+    with conn() as c:
+        return c.execute('SELECT * FROM users WHERE tg_chat=? AND active=1', (chat_id,)).fetchone()
+
+
+def tg_users():
+    with conn() as c:
+        return c.execute('SELECT * FROM users WHERE active=1 AND tg_chat IS NOT NULL').fetchall()
+
+
+# ---------------------------------------------------------------- клиенты
+def event(c, client_id, user_id, kind, text):
+    c.execute('INSERT INTO events(client_id,user_id,kind,text,created) VALUES(?,?,?,?,?)', (client_id, user_id, kind, text, now()))
+    c.execute('UPDATE clients SET updated=? WHERE id=?', (now(), client_id))
+
+
+def create_client(name, phone, source='other', user_id=None, owner_id=None, city='', obj='', comment='', amount=0):
+    with conn() as c:
+        cur = c.execute('INSERT INTO clients(name,phone,phone_norm,source,stage,owner_id,amount,city,object,comment,created,updated,stage_changed)'
+                        ' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                        (name.strip() or 'Без имени', phone.strip(), norm_phone(phone), source if source in SOURCES else 'other',
+                         'new', owner_id, int(amount or 0), city.strip(), obj.strip(), comment.strip(), now(), now(), now()))
+        cid = cur.lastrowid
+        event(c, cid, user_id, 'system', f'Клиент добавлен · источник: {SOURCES.get(source, "Другое")}')
+        return cid
+
+
+def client(cid):
+    with conn() as c:
+        return c.execute('SELECT * FROM clients WHERE id=?', (cid,)).fetchone()
+
+
+def find_by_phone(phone):
+    p = norm_phone(phone)
+    if len(p) < 10:
+        return None
+    with conn() as c:
+        return c.execute("SELECT * FROM clients WHERE phone_norm=? ORDER BY stage IN ('won','lost'), updated DESC LIMIT 1", (p,)).fetchone()
+
+
+def update_client(cid, user_id, **fields):
+    allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason'}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if not fields:
+        return
+    if 'phone' in fields:
+        fields['phone_norm'] = norm_phone(fields['phone'])
+    with conn() as c:
+        old = c.execute('SELECT * FROM clients WHERE id=?', (cid,)).fetchone()
+        c.execute('UPDATE clients SET ' + ','.join(f'{k}=?' for k in fields) + ', updated=? WHERE id=?', (*fields.values(), now(), cid))
+        if 'owner_id' in fields and old and old['owner_id'] != fields['owner_id']:
+            u = c.execute('SELECT name FROM users WHERE id=?', (fields['owner_id'],)).fetchone()
+            event(c, cid, user_id, 'system', 'Ответственный: ' + (u['name'] if u else 'не назначен'))
+
+
+def set_stage(cid, stage, user_id, reason=''):
+    if stage not in STAGE_NAMES:
+        return False
+    with conn() as c:
+        old = c.execute('SELECT stage FROM clients WHERE id=?', (cid,)).fetchone()
+        if not old or old['stage'] == stage:
+            return False
+        c.execute('UPDATE clients SET stage=?, stage_changed=?, lost_reason=? WHERE id=?',
+                  (stage, now(), reason if stage == 'lost' else '', cid))
+        event(c, cid, user_id, 'stage', f'{STAGE_NAMES[old["stage"]]} → {STAGE_NAMES[stage]}' + (f' · причина: {reason}' if reason else ''))
+        return True
+
+
+def add_note(cid, user_id, text):
+    with conn() as c:
+        event(c, cid, user_id, 'note', text.strip())
+
+
+def add_quote(cid, number, total, summary, source):
+    with conn() as c:
+        try:
+            c.execute('INSERT INTO quotes(client_id,number,total,summary,source,created) VALUES(?,?,?,?,?,?)',
+                      (cid, number or '', int(total or 0), summary or '', source, now()))
+        except sqlite3.IntegrityError:
+            return False
+        c.execute('UPDATE clients SET amount=? WHERE id=? AND (amount IS NULL OR amount=0 OR stage IN (\'new\',\'contacted\',\'discuss\',\'quote\'))',
+                  (int(total or 0), cid))
+        event(c, cid, None, 'quote', f'Расчёт № GL-{number} · {rub(total)}' if number else f'Расчёт · {rub(total)}')
+        return True
+
+
+def quotes(cid):
+    with conn() as c:
+        return c.execute('SELECT * FROM quotes WHERE client_id=? ORDER BY created DESC', (cid,)).fetchall()
+
+
+def events(cid):
+    with conn() as c:
+        return c.execute('SELECT e.*, u.name AS user_name FROM events e LEFT JOIN users u ON u.id=e.user_id WHERE client_id=? ORDER BY e.created DESC, e.id DESC',
+                         (cid,)).fetchall()
+
+
+def board(q='', owner=None, source=None, closed_days=30):
+    sql = ('SELECT cl.*, u.name AS owner_name, '
+           '(SELECT MIN(due) FROM tasks t WHERE t.client_id=cl.id AND t.done IS NULL) AS next_due, '
+           '(SELECT title FROM tasks t WHERE t.client_id=cl.id AND t.done IS NULL ORDER BY due LIMIT 1) AS next_title '
+           'FROM clients cl LEFT JOIN users u ON u.id=cl.owner_id WHERE 1=1')
+    args = []
+    if q:
+        like = '%' + q.strip().lower() + '%'
+        digits = norm_phone(q) if re.sub(r'\D', '', q) else ''
+        sql += ' AND (lower(cl.name) LIKE ? OR lower(cl.city) LIKE ? OR lower(cl.object) LIKE ? OR lower(cl.comment) LIKE ?' + (' OR cl.phone_norm LIKE ?' if digits else '') + ')'
+        args += [like] * 4 + (['%' + re.sub(r'\D', '', q)[-10:] + '%'] if digits else [])
+    if owner == 'none':
+        sql += ' AND cl.owner_id IS NULL'
+    elif owner:
+        sql += ' AND cl.owner_id=?'; args.append(int(owner))
+    if source in SOURCES:
+        sql += ' AND cl.source=?'; args.append(source)
+    sql += " AND (cl.stage NOT IN ('won','lost') OR cl.stage_changed>?)"
+    args.append(now() - closed_days * 86400)
+    sql += ' ORDER BY cl.updated DESC'
+    with conn() as c:
+        rows = c.execute(sql, args).fetchall()
+    cols = {k: [] for k, _ in STAGES}
+    for r in rows:
+        cols.setdefault(r['stage'], []).append(r)
+    return cols
+
+
+# ---------------------------------------------------------------- задачи
+def add_task(cid, user_id, title, due, created_by=None):
+    with conn() as c:
+        cur = c.execute('INSERT INTO tasks(client_id,user_id,title,due,created,created_by) VALUES(?,?,?,?,?,?)',
+                        (cid, user_id, title.strip() or 'Связаться с клиентом', due, now(), created_by))
+        if cid:
+            event(c, cid, created_by, 'task', f'Задача: {title.strip()} · {fmt_dt(due)}')
+        return cur.lastrowid
+
+
+def task(tid):
+    with conn() as c:
+        return c.execute('SELECT t.*, cl.name AS client_name, cl.phone AS client_phone FROM tasks t LEFT JOIN clients cl ON cl.id=t.client_id WHERE t.id=?',
+                         (tid,)).fetchone()
+
+
+def complete_task(tid, user_id):
+    with conn() as c:
+        t = c.execute('SELECT * FROM tasks WHERE id=? AND done IS NULL', (tid,)).fetchone()
+        if not t:
+            return None
+        c.execute('UPDATE tasks SET done=? WHERE id=?', (now(), tid))
+        if t['client_id']:
+            event(c, t['client_id'], user_id, 'task_done', f'Выполнено: {t["title"]}')
+        return t
+
+
+def snooze_task(tid, due, user_id=None):
+    with conn() as c:
+        t = c.execute('SELECT * FROM tasks WHERE id=? AND done IS NULL', (tid,)).fetchone()
+        if not t:
+            return None
+        c.execute('UPDATE tasks SET due=?, notified=NULL WHERE id=?', (due, tid))
+        if user_id and not t['user_id']:
+            c.execute('UPDATE tasks SET user_id=? WHERE id=?', (user_id, tid))
+        return t
+
+
+def client_tasks(cid, open_only=True):
+    with conn() as c:
+        return c.execute('SELECT t.*, u.name AS user_name FROM tasks t LEFT JOIN users u ON u.id=t.user_id WHERE client_id=?'
+                         + (' AND done IS NULL' if open_only else '') + ' ORDER BY due', (cid,)).fetchall()
+
+
+def task_list(user_id=None):
+    sql = ('SELECT t.*, cl.name AS client_name, cl.phone AS client_phone, cl.stage AS client_stage, u.name AS user_name '
+           'FROM tasks t LEFT JOIN clients cl ON cl.id=t.client_id LEFT JOIN users u ON u.id=t.user_id WHERE t.done IS NULL')
+    args = []
+    if user_id:
+        sql += ' AND (t.user_id=? OR t.user_id IS NULL)'; args.append(user_id)
+    with conn() as c:
+        return c.execute(sql + ' ORDER BY t.due', args).fetchall()
+
+
+def due_tasks():
+    with conn() as c:
+        return c.execute('SELECT t.*, cl.name AS client_name, cl.phone AS client_phone FROM tasks t LEFT JOIN clients cl ON cl.id=t.client_id '
+                         'WHERE t.done IS NULL AND t.notified IS NULL AND t.due<=?', (now(),)).fetchall()
+
+
+def mark_notified(tid):
+    with conn() as c:
+        c.execute('UPDATE tasks SET notified=? WHERE id=?', (now(), tid))
+
+
+def take_client(cid, user_id):
+    """«Взял в работу»: ответственный + этап «Связались» для новой заявки + задачи без исполнителя → ему."""
+    with conn() as c:
+        cl = c.execute('SELECT * FROM clients WHERE id=?', (cid,)).fetchone()
+        if not cl:
+            return None
+        if cl['owner_id'] and cl['owner_id'] != user_id:
+            return cl
+        c.execute('UPDATE clients SET owner_id=? WHERE id=?', (user_id, cid))
+        c.execute('UPDATE tasks SET user_id=? WHERE client_id=? AND user_id IS NULL AND done IS NULL', (user_id, cid))
+        u = c.execute('SELECT name FROM users WHERE id=?', (user_id,)).fetchone()
+        event(c, cid, user_id, 'system', f'Взял в работу: {u["name"] if u else ""}')
+    return client(cid)
+
+
+# ---------------------------------------------------------------- приём заявки из калькулятора / ботов
+def ingest_lead(p):
+    """Заявка с сайта/ботов. Возвращает (client_id, is_new_client)."""
+    name = str(p.get('name') or '').strip()[:80]
+    phone = str(p.get('phone') or '').strip()[:30]
+    source = p.get('source') if p.get('source') in SOURCES else 'site'
+    q = p.get('quote') or {}
+    existing = find_by_phone(phone)
+    is_new = not existing or existing['stage'] == 'won'
+    if is_new:
+        cid = create_client(name, phone, source, city=str(p.get('city') or ''), obj=str(p.get('object') or ''),
+                            comment=str(p.get('comment') or ''), amount=q.get('total') or 0)
+        add_task(cid, None, 'Связаться с новым клиентом', now() + 15 * 60)
+    else:
+        cid = existing['id']
+        with conn() as c:
+            event(c, cid, None, 'system', f'Повторная заявка · {SOURCES.get(source, "")}' + (f' · {p.get("comment")}' if p.get('comment') else ''))
+            if p.get('object') and not existing['object']:
+                c.execute('UPDATE clients SET object=? WHERE id=?', (str(p['object']), cid))
+        if existing['stage'] == 'lost':
+            set_stage(cid, 'new', None)
+    if q:
+        add_quote(cid, str(q.get('number') or ''), q.get('total') or 0, str(q.get('summary') or ''), source)
+    return cid, is_new
+
+
+def stats(days=30):
+    since = now() - days * 86400
+    with conn() as c:
+        by_source = c.execute('SELECT source, COUNT(*) n FROM clients WHERE created>? GROUP BY source ORDER BY n DESC', (since,)).fetchall()
+        total = c.execute('SELECT COUNT(*) FROM clients WHERE created>?', (since,)).fetchone()[0]
+        won = c.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('contract','production','delivery','won') AND created>?", (since,)).fetchone()
+        pipeline = c.execute("SELECT COALESCE(SUM(amount),0) FROM clients WHERE stage IN ('new','contacted','discuss','quote')").fetchone()[0]
+    return {'total': total, 'by_source': by_source, 'deals': won[0], 'deals_sum': won[1], 'pipeline': pipeline}
+
+
+def meta_get(k, default=None):
+    with conn() as c:
+        r = c.execute('SELECT v FROM meta WHERE k=?', (k,)).fetchone()
+        return r['v'] if r else default
+
+
+def meta_set(k, v):
+    with conn() as c:
+        c.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', (k, str(v)))
+
+
+def backup_bytes():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / 'crm-backup.sqlite3'
+        src = sqlite3.connect(DB)
+        dst = sqlite3.connect(path)
+        with dst:
+            src.backup(dst)
+        src.close(); dst.close()
+        return path.read_bytes()

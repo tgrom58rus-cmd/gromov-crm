@@ -1,0 +1,316 @@
+"""CRM «Громов Лес»: веб-интерфейс + приём заявок из калькулятора + служебный Telegram-бот."""
+import asyncio
+import hashlib
+import hmac
+import logging
+import os
+import secrets
+from pathlib import Path
+
+from aiohttp import web
+
+import db
+import tgbot
+import ui
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+log = logging.getLogger('crm')
+ROOT = Path(__file__).parent
+COOKIE = 'gl_crm'
+
+
+def secret():
+    s = os.getenv('CRM_SECRET') or db.meta_get('secret')
+    if not s:
+        s = secrets.token_hex(32)
+        db.meta_set('secret', s)
+    return s
+
+
+def csrf_for(token):
+    return hmac.new(secret().encode(), (token or '').encode(), hashlib.sha256).hexdigest()[:32]
+
+
+PUBLIC = ('/login', '/static/', '/health', '/api/')
+
+
+@web.middleware
+async def auth(request, handler):
+    request['user'] = None
+    token = request.cookies.get(COOKIE)
+    if not request.path.startswith(PUBLIC):
+        u = db.session_user(token)
+        if not u:
+            if request.method == 'GET':
+                raise web.HTTPFound('/login')
+            raise web.HTTPForbidden(text='Войдите заново')
+        request['user'] = u
+        request['csrf'] = csrf_for(token)
+        if request.method == 'POST':
+            data = await request.post() if request.content_type != 'application/json' else {}
+            got = data.get('csrf') or request.headers.get('X-CSRF', '')
+            if not hmac.compare_digest(str(got), request['csrf']):
+                raise web.HTTPForbidden(text='Страница устарела — обновите её и повторите.')
+        if not db.meta_get('base_url') or request.method == 'GET':
+            base = os.getenv('CRM_URL') or f'{request.headers.get("X-Forwarded-Proto", request.scheme)}://{request.host}'
+            if base != db.meta_get('base_url'):
+                db.meta_set('base_url', base)
+    resp = await handler(request)
+    resp.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('Referrer-Policy', 'same-origin')
+    return resp
+
+
+def kw(request, **extra):
+    u = request['user']
+    overdue = sum(1 for t in db.task_list(u['id']) if t['due'] < db.now())
+    return dict(csrf=request['csrf'], overdue=overdue, flash=request.query.get('ok', ''), **extra)
+
+
+def html(text, status=200):
+    return web.Response(text=text, content_type='text/html', status=status)
+
+
+def back(to, msg=''):
+    from urllib.parse import quote
+    raise web.HTTPSeeOther(to + (('&' if '?' in to else '?') + 'ok=' + quote(msg) if msg else ''))
+
+
+def to_int(v):
+    digits = ''.join(ch for ch in str(v or '') if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+# ---------------------------------------------------------------- вход
+async def login_get(request):
+    return html(ui.login_page())
+
+
+async def login_post(request):
+    data = await request.post()
+    ip = request.headers.get('X-Forwarded-For', request.remote or '').split(',')[0].strip()
+    fails = request.app['fails']
+    if fails.get(ip, 0) >= 8:
+        return html(ui.login_page('Слишком много попыток. Подождите 10 минут.'), 429)
+    token = db.login(data.get('login', ''), data.get('password', ''))
+    if not token:
+        fails[ip] = fails.get(ip, 0) + 1
+        asyncio.get_running_loop().call_later(600, lambda: fails.pop(ip, None))
+        return html(ui.login_page('Неверный логин или пароль'), 401)
+    resp = web.HTTPSeeOther('/')
+    resp.set_cookie(COOKIE, token, max_age=60 * 86400, httponly=True, samesite='Lax',
+                    secure=request.headers.get('X-Forwarded-Proto', request.scheme) == 'https')
+    raise resp
+
+
+async def logout(request):
+    db.logout(request.cookies.get(COOKIE))
+    resp = web.HTTPSeeOther('/login')
+    resp.del_cookie(COOKIE)
+    raise resp
+
+
+# ---------------------------------------------------------------- воронка и клиенты
+async def board(request):
+    args = dict(request.query)
+    cols = db.board(args.get('q', ''), args.get('owner') or None, args.get('source') or None)
+    return html(ui.board_page(cols, db.users(), args, user=request['user'], **kw(request)))
+
+
+async def client_get(request):
+    cid = int(request.match_info['id'])
+    cl = db.client(cid)
+    if not cl:
+        raise web.HTTPNotFound(text='Клиент не найден')
+    return html(ui.client_page(cl, db.events(cid), db.client_tasks(cid), db.quotes(cid), db.users(), request['user'], **kw(request)))
+
+
+async def client_edit(request):
+    cid = int(request.match_info['id'])
+    d = await request.post()
+    owner = d.get('owner_id')
+    db.update_client(cid, request['user']['id'], name=d.get('name', '').strip()[:80] or 'Без имени', phone=d.get('phone', '').strip()[:30],
+                     owner_id=int(owner) if owner else None, source=d.get('source') if d.get('source') in db.SOURCES else 'other',
+                     amount=to_int(d.get('amount')), city=d.get('city', '').strip()[:80], object=d.get('object', '').strip()[:200],
+                     comment=d.get('comment', '').strip()[:2000])
+    back(f'/c/{cid}', 'Сохранено')
+
+
+async def client_stage(request):
+    cid = int(request.match_info['id'])
+    d = await request.post()
+    db.set_stage(cid, d.get('stage', ''), request['user']['id'], d.get('reason', '').strip()[:200])
+    back(f'/c/{cid}')
+
+
+async def api_stage(request):
+    """Перетаскивание карточки на доске (fetch, JSON)."""
+    if not hmac.compare_digest(request.headers.get('X-CSRF', ''), request['csrf']):
+        raise web.HTTPForbidden()
+    body = await request.json()
+    ok = db.set_stage(int(request.match_info['id']), body.get('stage', ''), request['user']['id'], body.get('reason', '')[:200])
+    return web.json_response({'ok': ok})
+
+
+async def client_note(request):
+    cid = int(request.match_info['id'])
+    d = await request.post()
+    if d.get('text', '').strip():
+        db.add_note(cid, request['user']['id'], d['text'][:4000])
+    back(f'/c/{cid}')
+
+
+async def client_task(request):
+    cid = int(request.match_info['id'])
+    d = await request.post()
+    due = db.parse_local(d.get('due', ''))
+    if not due:
+        back(f'/c/{cid}', 'Укажите дату и время задачи')
+    uid = int(d['user_id']) if d.get('user_id') else request['user']['id']
+    db.add_task(cid, uid, d.get('title', '')[:200], due, request['user']['id'])
+    back(f'/c/{cid}', 'Задача добавлена — напомним в Telegram')
+
+
+async def task_done(request):
+    t = db.complete_task(int(request.match_info['id']), request['user']['id'])
+    ref = request.headers.get('Referer', '')
+    to = f'/c/{t["client_id"]}' if t and t['client_id'] and '/c/' in ref else '/tasks' + ('?scope=all' if 'scope=all' in ref else '')
+    back(to, 'Задача выполнена' if t else '')
+
+
+async def new_get(request):
+    return html(ui.new_client_page(db.users(), request['user'], **kw(request)))
+
+
+async def new_post(request):
+    d = await request.post()
+    me = request['user']
+    name = d.get('name', '').strip()[:80]
+    if not name:
+        return html(ui.new_client_page(db.users(), me, error='Укажите имя', **kw(request)))
+    phone = d.get('phone', '').strip()[:30]
+    dup = db.find_by_phone(phone) if phone else None
+    if dup and dup['stage'] not in ('won', 'lost'):
+        db.add_note(dup['id'], me['id'], 'Повторное обращение' + (f' ({db.SOURCES.get(d.get("source"), "")})' if d.get('source') else '')
+                    + (': ' + d.get('comment', '').strip() if d.get('comment', '').strip() else ''))
+        back(f'/c/{dup["id"]}', 'Клиент с этим телефоном уже есть — открыли его карточку')
+    owner = int(d['owner_id']) if d.get('owner_id') else me['id']
+    cid = db.create_client(name, phone, d.get('source', 'other'), me['id'], owner, d.get('city', '')[:80], d.get('object', '')[:200],
+                           d.get('comment', '')[:2000], to_int(d.get('amount')))
+    if d.get('task'):
+        db.add_task(cid, owner, 'Связаться с клиентом', db.now() + 3600, me['id'])
+    back(f'/c/{cid}', 'Клиент добавлен')
+
+
+async def tasks(request):
+    scope = request.query.get('scope', '')
+    me = request['user']
+    rows = db.task_list(None if scope == 'all' else me['id'])
+    return html(ui.tasks_page(rows, db.users(), me, scope=scope, **kw(request)))
+
+
+async def stats(request):
+    return html(ui.stats_page(db.stats(), request['user'], **kw(request)))
+
+
+# ---------------------------------------------------------------- настройки
+async def settings(request):
+    me = request['user']
+    code = request.query.get('code', '')
+    bot_name = request.app.get('bot_username', '')
+    link = f'https://t.me/{bot_name}?start={code}' if code and bot_name else ''
+    return html(ui.settings_page(db.users(active_only=False), me, bot_name=bot_name, code_link=link, **kw(request)))
+
+
+async def settings_tg(request):
+    code = db.tg_code(request['user']['id'])
+    raise web.HTTPSeeOther('/settings?code=' + code + '&ok=' + 'Нажмите «Подключить Telegram» и затем «Запустить» в боте')
+
+
+async def settings_password(request):
+    d = await request.post()
+    if len(d.get('password', '')) < 8:
+        back('/settings', 'Пароль — минимум 8 символов')
+    db.set_password(request['user']['id'], d['password'])
+    raise web.HTTPSeeOther('/login')
+
+
+def admin_only(request):
+    if request['user']['role'] != 'admin':
+        raise web.HTTPForbidden(text='Только для администратора')
+
+
+async def settings_users(request):
+    admin_only(request)
+    d = await request.post()
+    login_ = d.get('login', '').strip().lower()
+    if not login_ or len(d.get('password', '')) < 8 or not d.get('name', '').strip():
+        back('/settings', 'Заполните имя, логин и пароль (от 8 символов)')
+    try:
+        db.add_user(login_, d['name'], d['password'], 'admin' if d.get('role') == 'admin' else 'manager')
+    except Exception:
+        back('/settings', 'Такой логин уже есть')
+    back('/settings', f'Сотрудник добавлен. Передайте ему логин {login_} и пароль')
+
+
+async def settings_toggle(request):
+    admin_only(request)
+    uid = int(request.match_info['id'])
+    u = db.user(uid)
+    if u and uid != request['user']['id']:
+        db.set_active(uid, not u['active'])
+    back('/settings')
+
+
+# ---------------------------------------------------------------- API для калькулятора и ботов
+async def api_lead(request):
+    key = os.getenv('CRM_API_KEY', '')
+    if not key or not hmac.compare_digest(request.headers.get('X-CRM-Key', ''), key):
+        return web.json_response({'ok': False, 'error': 'forbidden'}, status=403)
+    try:
+        p = await request.json()
+    except ValueError:
+        return web.json_response({'ok': False, 'error': 'bad json'}, status=400)
+    if not isinstance(p, dict) or not (p.get('phone') or p.get('name')):
+        return web.json_response({'ok': False, 'error': 'name or phone required'}, status=400)
+    cid, is_new = db.ingest_lead(p)
+    asyncio.create_task(tgbot.notify_lead(request.app, cid, is_new, p))
+    return web.json_response({'ok': True, 'client_id': cid, 'new': is_new})
+
+
+async def health(request):
+    return web.json_response({'status': 'ok', 'telegram': request.app.get('bot_status', 'disabled')})
+
+
+async def static(request):
+    name = request.match_info['name']
+    path = ROOT / 'static' / name
+    if '/' in name or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={'Cache-Control': 'public, max-age=86400'})
+
+
+def make_app():
+    db.init()
+    app = web.Application(middlewares=[auth], client_max_size=2 * 1024 * 1024)
+    app['fails'] = {}
+    r = app.router
+    r.add_get('/login', login_get); r.add_post('/login', login_post); r.add_post('/logout', logout)
+    r.add_get('/', board); r.add_get('/c/{id:\\d+}', client_get)
+    r.add_post('/c/{id:\\d+}/edit', client_edit); r.add_post('/c/{id:\\d+}/stage', client_stage)
+    r.add_post('/c/{id:\\d+}/note', client_note); r.add_post('/c/{id:\\d+}/task', client_task)
+    r.add_post('/ui/stage/{id:\\d+}', api_stage)
+    r.add_post('/t/{id:\\d+}/done', task_done)
+    r.add_get('/clients/new', new_get); r.add_post('/clients/new', new_post)
+    r.add_get('/tasks', tasks); r.add_get('/stats', stats)
+    r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_post('/settings/password', settings_password)
+    r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
+    r.add_post('/api/lead', api_lead); r.add_get('/health', health)
+    r.add_get('/static/{name}', static)
+    app.cleanup_ctx.append(tgbot.lifecycle)
+    return app
+
+
+if __name__ == '__main__':
+    web.run_app(make_app(), host='0.0.0.0', port=int(os.getenv('PORT', '3000')), access_log=None)
