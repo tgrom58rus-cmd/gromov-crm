@@ -155,12 +155,9 @@ def build_logs(S):
                 if hw < .2:
                     break
                 add(2 * hw + .15, 1, 'z', x, yS(n - 1 + k), 0, 'gable', n + k)
-        q = max(1, round(B / 2 / 1.5)); x0 = -A / 2 - emax - .45; x1 = A / 2 + emax + .45 + extX
-        add(x1 - x0, .92, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] + r * .2, 0, 'gable', 99)
-        for j in range(1, q + 1):
-            t = j / (q + 1)
-            for sg in (-1, 1):
-                add(x1 - x0, .92, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] * t + r * .5, sg * B / 2 * (1 - t), 'gable', 99)
+        if oh:   # конёк — одно бревно сверху фронтонов, только вместе с выносами
+            x0 = -A / 2 - emax - .3; x1 = A / 2 + max(e, S['ol'] / 2) + .1
+            add(x1 - x0, .95, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] + r * .1, 0, 'gable', 99)
     if ver:
         xf = A / 2 + vl
         if not full:
@@ -171,7 +168,7 @@ def build_logs(S):
             add(vw + 2 * e, 1, 'z', xf, yS(i), 0, 'ver', i)
         for z in (-vw / 2, vw / 2):
             add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
-    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, r=r, dmin=dmin, dmax=dmax)
+    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, r=r, dmin=dmin, dmax=dmax, rmin=p * .58)
     return out, info
 
 
@@ -187,8 +184,9 @@ def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
     taper = .86 + rnd.random() * .06                      # сбег: вершина тоньше комля
     butt = (course + (1 if axis == 'z' else 0)) % 2 == 0   # комли чередуем по венцам
     wild = kind != 'crown' and _CTX.get('wild')
-    bow = (.012 + rnd.random() * .02) * (2.2 if wild else 1) * min(1, length / 4)
-    bow_a = rnd.random() * math.tau
+    # изгиб только вбок (по горизонтали) — венцы ложатся плотно, без щелей
+    bow = (.012 + rnd.random() * .02) * (1.8 if wild else 1) * min(1, length / 4) * (1 if rnd.random() < .5 else -1)
+    rmin = 0 if axis == 'y' else _CTX.get('rmin', 0) * rs
     s1, s2 = rnd.random() * 10, rnd.random() * 10
     hs = max(4, int(length * 3))
     ang = np.linspace(0, math.tau, RS + 1)[:-1]
@@ -200,10 +198,10 @@ def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
         k = 1 + .11 * np.sin(ly * 1.5 + s1) + .07 * np.sin(A_ * 3 + ly * 1.1 + s2) + .045 * np.sin(ly * 4.1 + s2)
     else:   # ручная рубка: лёгкие неровности, без «трубы»
         k = 1 + .035 * np.sin(ly * 1.3 + s1) + .025 * np.sin(A_ * 2 + ly * .9 + s2) + .015 * np.sin(ly * 3.7 + s2)
-    rr = rr * k
+    rr = np.maximum(rr * k, rmin)                         # плотная укладка: не тоньше шага венцов
     bend = np.sin(np.pi * T_) * bow
-    lx = np.cos(A_) * rr + math.cos(bow_a) * bend
-    lz = np.sin(A_) * rr + math.sin(bow_a) * bend
+    lx = np.cos(A_) * rr + (bend if axis == 'z' else 0)  # ось X: вбок — локальная z; ось Z: вбок — локальная x
+    lz = np.sin(A_) * rr + (bend if axis == 'x' else 0)
     nx, nz = np.cos(A_), np.sin(A_)
     V = np.stack([lx, ly, lz], -1).reshape(-1, 3)
     N = np.stack([nx, np.zeros_like(nx), nz], -1).reshape(-1, 3)
@@ -299,7 +297,7 @@ def _raster(TQ, W_, H_):
 
 def render(S, width=1200, height=800, labels=True, title=True):
     logs, info = build_logs(S)
-    _CTX['wild'] = S['cut'] == 'дикий'
+    _CTX['wild'] = S['cut'] == 'дикий'; _CTX['rmin'] = info['rmin']
     meshes = [_log_mesh(*lg, info['dmin'], info['dmax']) for lg in logs]
     ss = 1.6   # суперсэмплинг: сглаживание краёв
     W_, H_ = int(width * ss), int(height * ss)
@@ -432,7 +430,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
     return out.getvalue()
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=24)
 def _cached(query, width, height, labels, title):
     from urllib.parse import parse_qsl
     return render(from_query(dict(parse_qsl(query))), width, height, labels, title)

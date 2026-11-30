@@ -1,0 +1,813 @@
+"""Договор подряда на изготовление сруба (.docx) — формируется в CRM под конкретного клиента.
+
+build_docx(data, r=None, items=None) -> bytes
+  data  — поля формы (ФИО, паспорт, адреса, сроки, оплата и т. д.), см. FIELDS;
+  r     — результат калькулятора (service.calculate) — из него — параметры сруба (п. 1.2);
+  items — позиции КП [(название, сумма), ...] — цена договора.
+
+Тексты пунктов — ниже, в одном месте. Правовая логика:
+ * Заказчик — потребитель, поэтому ограничивать его права по Закону о защите прав потребителей нельзя
+   (такие пункты ничтожны и штрафуются). Защищаемся иначе: точно описываем предмет и что в него НЕ входит,
+   прямо перечисляем естественные свойства дерева и ручной рубки (это не недостатки), фиксируем крышу,
+   правила эксплуатации (ст. 29 ЗоЗПП — за нарушение правил исполнитель не отвечает), приёмку по акту
+   с фото/видео и правило о явных недостатках (ст. 720 ГК).
+"""
+import io
+from datetime import datetime
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
+
+EXECUTOR = {
+    'short': 'ИП Громов О. Н.',
+    'full': 'Индивидуальный предприниматель Громов Олег Николаевич',
+    'ogrnip': '305582609800033',
+    'inn': '582610004815',
+    'account': '40802810848190000274',
+    'bank': 'Пензенское отделение № 8624 ПАО Сбербанк',
+    'bik': '045655635',
+    'corr': '30101810000000000635',
+    'city': 'Пензенская обл., г. Никольск',
+    'phone': '+7 999 884-19-36',
+    'sign': 'Громов О. Н.',
+}
+
+# поля формы: ключ → (подпись, обязательно)
+FIELDS = [
+    ('fio', 'ФИО заказчика полностью', True),
+    ('birth', 'Дата рождения', True),
+    ('passport', 'Паспорт: серия и номер', True),
+    ('passport_by', 'Кем выдан', True),
+    ('passport_date', 'Дата выдачи', True),
+    ('reg_addr', 'Адрес регистрации', True),
+    ('phone', 'Телефон заказчика', True),
+    ('obj_addr', 'Адрес объекта (куда доставить / где собрать)', True),
+    ('wood', 'Порода дерева', True),
+    ('extra', 'Дополнительно к параметрам сруба (необязательно)', False),
+    ('price', 'Цена договора, ₽', True),
+    ('advance', 'Аванс, ₽', True),
+    ('deadline', 'Срок изготовления (до даты)', True),
+    ('shipment', 'Отгрузка / доставка (дата или месяц)', True),
+    ('delivery_mode', 'Доставка', True),            # own | carrier | pickup
+    ('delivery_cost', 'Стоимость доставки, ₽', False),
+    ('assembly', 'Сборка на участке заказчика', False),  # '1' / ''
+    ('roof', 'Кровля входит в договор', False),         # '1' / ''
+    ('roof_type', 'Крыша: тип и форма', False),
+    ('roof_frame', 'Стропильная система', False),
+    ('roof_cover', 'Кровельное покрытие', False),
+    ('roof_more', 'Кровля: что ещё входит', False),
+    ('roof_materials', 'Кровельные материалы', False),  # executor | customer
+    ('roof_price', 'Стоимость кровли, ₽', False),
+    ('roof_deadline', 'Срок кровельных работ', False),
+    ('roof_warranty', 'Гарантия на кровельные работы', False),
+    ('number', 'Номер договора', True),
+    ('date', 'Дата договора', True),
+]
+
+GREEN = RGBColor(0x24, 0x38, 0x2B)
+BRONZE = RGBColor(0xB0, 0x7A, 0x3C)
+
+
+# ------------------------------------------------------------------ числа прописью
+_U = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять']
+_UF = ['', 'одна', 'две'] + _U[3:]
+_T = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать',
+      'семнадцать', 'восемнадцать', 'девятнадцать']
+_D = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто']
+_H = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот']
+
+
+def _plural(n, forms):
+    n = abs(n) % 100
+    if 10 < n < 20:
+        return forms[2]
+    n %= 10
+    return forms[0] if n == 1 else forms[1] if 2 <= n <= 4 else forms[2]
+
+
+def _triad(n, fem=False):
+    h, rest = divmod(n, 100)
+    out = [_H[h]]
+    if 10 <= rest < 20:
+        out.append(_T[rest - 10])
+    else:
+        d, u = divmod(rest, 10)
+        out += [_D[d], (_UF if fem else _U)[u]]
+    return [w for w in out if w]
+
+
+def words(n):
+    """120000 -> «сто двадцать тысяч»."""
+    n = int(n)
+    if n == 0:
+        return 'ноль'
+    mil, rest = divmod(n, 1_000_000)
+    th, u = divmod(rest, 1000)
+    out = []
+    if mil:
+        out += _triad(mil) + [_plural(mil, ('миллион', 'миллиона', 'миллионов'))]
+    if th:
+        out += _triad(th, True) + [_plural(th, ('тысяча', 'тысячи', 'тысяч'))]
+    if u:
+        out += _triad(u)
+    return ' '.join(out)
+
+
+_MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября',
+           'ноября', 'декабря']
+
+
+def date_words(s):
+    """«29.11.2026» -> «29 ноября 2026 г.»; иначе как есть."""
+    try:
+        dt = datetime.strptime(s.strip(), '%d.%m.%Y')
+    except ValueError:
+        return s
+    return f'{dt.day} {_MONTHS[dt.month - 1]} {dt.year} г.'
+
+
+# Позиции КП, из которых состоит стоимость самого сруба (аванс — 30 % от неё)
+NOT_SRUB = ('Доставка', 'Самовывоз', 'Сборка')
+
+
+def srub_cost(items):
+    return sum(int(a) for l, a in (items or []) if not str(l).startswith(NOT_SRUB))
+
+
+def advance_for(srub):
+    """30 % от стоимости сруба, округление до 1 000 ₽ вверх."""
+    return -(-int(srub) * 30 // 100 // 1000) * 1000 if srub else 0
+
+
+def money(n):
+    n = int(n)
+    return f"{n:,}".replace(',', ' ') + f' ({words(n)}) ' + _plural(n, ('рубль', 'рубля', 'рублей'))
+
+
+def rub(n):
+    return f"{int(n):,}".replace(',', ' ') + ' ₽'
+
+
+def _m(x):
+    return f'{float(x):g}'.replace('.', ',')
+
+
+# ------------------------------------------------------------------ описание сруба из расчёта
+def spec_line(r, data):
+    """Параметры сруба одной строкой для п. 1.2."""
+    from .calculator import CUT_STYLES, partition_label
+    wood = (data.get('wood') or 'сосна').strip().lower()
+    parts = []
+    if r:
+        floors = int(r.get('floors', 1))
+        parts.append(f"{(r.get('project_type') or 'баня').lower()}, {floors} {'этаж' if floors == 1 else 'этажа'}")
+        parts.append(f"размер {_m(r['L'])} × {_m(r['W'])} м по длине бревна")
+        parts.append(f"высота стен 1 этажа {_m(r['H'])} м, 2 этажа {_m(r.get('H2') or r['H'])} м" if floors == 2
+                     else f"высота стен {_m(r['H'])} м")
+        parts.append(f"рубленые фронтоны высотой {_m(r['ridge'])} м" if r['ridge'] else 'без фронтонов')
+        dia = {'20-25': '20–25 см', '25-32': '25–32 см'}.get(r['D'], r['D'])
+        parts.append(f'бревно: {wood}, естественной влажности, окорённое, диаметр {dia}')
+        if r.get('cut_style') in CUT_STYLES:
+            parts.append(f"рубка {CUT_STYLES[r['cut_style']]}")
+        if r.get('partitions'):
+            pc = r.get('partition_count')
+            part = f"{pc} шт. ({partition_label(pc, r['L'], r['W'])})" if pc else f"{_m(r.get('partition_length', 0))} м"
+            if floors == 2:
+                part += ' на каждом этаже' if r.get('partitions2', True) else ' только на 1 этаже'
+            parts.append('рубленые перегородки: ' + part)
+        else:
+            parts.append('без перегородок')
+        if r.get('veranda_length'):
+            parts.append(f"рубленая веранда {_m(r['veranda_length'])} × {_m(r['veranda_width'])} м")
+        elif r.get('overhang_length'):
+            parts.append(f"выносы общей длиной {_m(r['overhang_length'])} м")
+        parts.append('первый венец в плоскость' if r.get('flat_crown') else 'первый венец обычный')
+    else:
+        parts.append(f'бревно: {wood}, естественной влажности, окорённое')
+    if (data.get('extra') or '').strip():
+        parts.append('дополнительно: ' + data['extra'].strip().rstrip('.'))
+    return '; '.join(parts)
+
+
+def roof_line(data):
+    rows = [('тип', data.get('roof_type')), ('стропильная система', data.get('roof_frame')),
+            ('покрытие', data.get('roof_cover')), ('также входит', data.get('roof_more'))]
+    return '; '.join(f'{k} — {str(v).strip()}' for k, v in rows if str(v or '').strip())
+
+
+def _num(sec, items):
+    """Нумерует пункты раздела: «5.1.», «5.2.»…; строки с отступом (а), б)…) не нумеруются."""
+    out, i = [], 0
+    for it in items:
+        if it.startswith('   '):
+            out.append(it)
+        else:
+            i += 1
+            out.append(f'{sec}.{i}. {it}')
+    return out
+
+
+def clauses(d):
+    """Список (заголовок, [пункты]). d — подготовленные значения (prepare)."""
+    asm, dm, roof, ex = d['assembly'], d['delivery_mode'], d['roof'], d['extras']
+    works = ['изготавливает из своего материала сруб ручной рубки (далее — Сруб)']
+    move = ('доставляет и собирает' if dm == 'own' and asm else 'доставляет' if dm == 'own' else 'собирает' if asm else '')
+    if move:
+        works.append(f"{move} его по адресу: {d['obj_addr']}")
+    more = (['крышу (п. 5.1)'] if roof else []) + (['дополнительные работы (п. 1.3)'] if ex else [])
+    if more:
+        works.append('выполняет ' + ' и '.join(more))
+    s1 = [f"Исполнитель {', '.join(works)}, а Заказчик принимает и оплачивает работу.",
+          f"Параметры Сруба: {d['spec']}. Рубка ручная (топор, бензопила), под усадку, с маркировкой брёвен, на площадке "
+          f"Исполнителя ({EXECUTOR['city']}); после приёмки Сруб разбирается для перевозки."]
+    if ex:
+        s1.append('Дополнительные работы и материалы: ' + '; '.join(
+            x['name'][:1].lower() + x['name'][1:] + (f": {x['desc']}" if x['desc'] else '') + ' — ' +
+            (rub(x['price']) if x['price'] else 'входит в цену') for x in ex) + '.')
+    s1 += ['Всё, что не указано в Договоре, в цену не входит, в частности: ' + '; '.join(exclusions(d)) + '.',
+           'Изображения и 3D-модель Сруба носят иллюстративный характер: форма, рисунок и цвет отдельных брёвен могут '
+           'от них отличаться.']
+    out = [('1. Предмет договора', _num(1, s1))]
+
+    later = []
+    if asm and d['assembly_cost']:
+        later.append(f"сборку — {money(d['assembly_cost'])}")
+    if roof and d['roof_price']:
+        later.append(f"крышу — {money(d['roof_price'])}")
+    s2 = [f"Цена Договора — {money(d['price'])}" + (f": {d['price_parts']}" if d['price_parts'] else '') +
+          '. Цена твёрдая и меняется только по соглашению Сторон.',
+          f"Аванс — {money(d['advance'])}" + (' (30 % стоимости Сруба)' if d['srub_cost'] and
+                                              d['advance'] == advance_for(d['srub_cost']) else '') +
+          ' — в течение 3 банковских дней с даты подписания Договора; аванс идёт на закупку леса под заказ.',
+          f"Ещё {money(d['before'])} Заказчик оплачивает в течение 3 дней после уведомления о готовности Сруба, но до его "
+          'отгрузки. До этой оплаты Исполнитель вправе '
+          'не отгружать Сруб, срок отгрузки сдвигается на время задержки.']
+    if later:
+        s2.append('После выполнения работ Заказчик оплачивает ' + ' и '.join(later) + ' — в течение 3 дней с даты '
+                  'подписания соответствующего акта (п. 6.4).')
+    s2.append('Оплата — на расчётный счёт Исполнителя или наличными; оплата считается произведённой в день поступления '
+              'денег Исполнителю.')
+    if dm == 'own':
+        s2.append('Доставка входит в цену. Заказчик обеспечивает проезд длинномерного грузовика и площадку для разгрузки; '
+                  'если проезда нет, разгрузка — в ближайшем доступном месте, а дополнительная техника и простой оплачиваются '
+                  'Заказчиком.')
+    elif dm == 'carrier':
+        s2.append('Перевозку выполняет перевозчик (по просьбе Заказчика Исполнитель помогает его найти). Стоимость перевозки'
+                  + (f" (ориентировочно {rub(d['delivery_cost'])})" if d['delivery_cost'] else '') +
+                  ' в цену не входит, оплачивается перевозчику напрямую, и её изменение не меняет цену Договора.')
+    else:
+        s2.append('Самовывоз с площадки Исполнителя: погрузка — силами Исполнителя, перевозка — силами и за счёт Заказчика.')
+    out.append(('2. Цена и оплата', _num(2, s2)))
+
+    out.append(('3. Сроки', _num(3, [
+        f"Изготовление — до {d['deadline']}; отгрузка — {d['shipment']}. Точную дату отгрузки Стороны согласуют не позднее "
+        'чем за 7 дней.',
+        'Сроки продлеваются на время задержки оплаты или других действий Заказчика, непреодолимой силы, распутицы, '
+        'ограничений движения грузового транспорта и погоды, при которой работы невозможны.',
+        'До отгрузки Сруб хранится у Исполнителя бесплатно. Если отгрузка задержана по причинам, зависящим от Заказчика, '
+        'более чем на 30 дней, Исполнитель не отвечает за изменения древесины из-за увеличения срока хранения.',
+    ])))
+
+    out.append(('4. Качество и свойства древесины', _num(4, [
+        'Венцы подгоняются вручную по форме нижнего бревна и укладываются плотно и устойчиво.',
+        'Заказчик уведомлён и согласен, что естественные свойства натурального бревна и ручной рубки не являются '
+        'недостатками, в том числе:',
+        '   а) разные диаметры брёвен в пределах п. 1.2, сбег, кривизна, овальность, неровности и следы инструмента;',
+        '   б) сучки, трещины усушки, смоляные кармашки, выход смолы, изменение цвета, не снижающие прочность;',
+        '   в) щели и зазоры между венцами и в соединениях из-за формы бревна, ручной подгонки, усушки и усадки — '
+        'они устраняются конопаткой и не влияют на прочность Сруба;',
+        '   г) усадка по высоте (обычно 5–10 % за 1–2 года), закручивание и смещение отдельных брёвен без нарушения '
+        'целостности конструкции;',
+        '   д) разная длина и форма выпусков и торцов.',
+        _not_incl(d),
+    ])))
+
+    if roof:
+        mats = ('Материалы — Исполнителя, их стоимость входит в цену.' if d['roof_materials'] == 'executor' else
+                'Материалы предоставляет Заказчик к началу работ; за их качество Исполнитель не отвечает, а при их нехватке '
+                'или непригодности приостанавливает работы (ст. 716 ГК РФ), и срок продлевается.')
+        rl = roof_line(d['raw'])
+        s5 = ["Исполнитель выполняет на собранном Срубе крышу" + (f": {rl}" if rl else '') + f'. {mats}',
+              f"Срок кровельных работ — {d['roof_deadline']}; он продлевается на время осадков, сильного ветра и другой "
+              'погоды, при которой работы на высоте небезопасны.',
+              'Стропила устанавливаются с учётом усадки (скользящие опоры). Окна, двери и другие элементы, которые '
+              'устанавливают третьи лица, также должны учитывать усадку. Повреждения от жёсткого крепления без учёта усадки '
+              'или от неровного или непрочного основания не являются недостатками.',
+              'Исполнитель не отвечает за протечки и повреждения крыши из-за механических повреждений, переделок, проходок '
+              'и оборудования (дымоходы, антенны и т. п.), сделанных без его участия, неочищенного снега и наледи, стихийных '
+              'явлений.',
+              'Если перерыв между сборкой и кровельными работами возник по причинам, зависящим от Заказчика, укрытие Сруба '
+              'на это время обеспечивает Заказчик.']
+    else:
+        s5 = ['Сруб передаётся без крыши: стропильная система и кровля в Договор не входят и выполняются Заказчиком '
+              'самостоятельно или по отдельному соглашению с Исполнителем.',
+              'Исполнитель не отвечает за намокание, гниение, плесень, поражение насекомыми, растрескивание, потемнение '
+              'и деформацию Сруба, возникшие после передачи из-за отсутствия или несвоевременного устройства кровли, '
+              'укрытия или защитной обработки.',
+              'Крыша, окна и двери устраиваются с учётом усадки (скользящие опоры, обсада). Повреждения от жёсткого '
+              'крепления без учёта усадки или от неровного или непрочного основания не являются недостатками Сруба.']
+    s5.append('Исполнитель не отвечает за недостатки, возникшие из-за нарушения Памятки (Приложение № 1), действий '
+              'третьих лиц или непреодолимой силы.')
+    seen = set()
+    for x in ex:
+        text = EXTRA_KINDS[x['kind']][2]
+        if text and x['kind'] not in seen:
+            seen.add(x['kind'])
+            s5.append(text)
+    t5 = '5. Крыша, дополнительные работы, эксплуатация' if any(EXTRA_KINDS[x['kind']][2] for x in ex) else \
+        '5. Крыша и эксплуатация'
+    out.append((t5, _num(5, s5)))
+
+    acts = []
+    if asm:
+        acts.append('сборка')
+    if roof:
+        acts.append('кровельные работы')
+    if ex:
+        acts.append('дополнительные работы')
+    s6 = ['Сруб принимается на площадке Исполнителя до разборки — лично Заказчиком (его представителем) или по фото '
+          'и видео (п. 10.1).',
+          'В течение 5 дней после уведомления о готовности Заказчик подписывает акт приёмки или направляет мотивированный '
+          'отказ с перечнем недостатков. Если отказ не направлен, работа считается принятой, и Исполнитель вправе '
+          'оформить акт в одностороннем порядке.',
+          'Явные недостатки (размеры, число венцов, диаметр, вид рубки, комплектность) указываются при приёмке; иначе '
+          'Заказчик теряет право на них ссылаться (п. 3 ст. 720 ГК РФ).',
+          ((('Сборка выполняется на подготовленном Заказчиком ровном и прочном основании с подъездом. ' if asm else '') +
+            (', '.join(acts[:-1]) + ' и ' + acts[-1] if len(acts) > 1 else acts[0]).capitalize() +
+            (' принимаются по актам' if len(acts) > 1 or acts[0].endswith('ы') else ' принимается по акту') +
+            ' в том же порядке (пп. 6.2–6.3).') if acts else
+           'Отдельные акты на другие работы не требуются.'),
+          'При отгрузке подписывается накладная с числом пачек брёвен. Риск случайной гибели или повреждения Сруба '
+          'переходит к Заказчику с даты приёмки по п. 6.2; Исполнитель отвечает за сохранность Сруба при хранении '
+          'и погрузке' + (', а при перевозке своим транспортом — до разгрузки.' if dm == 'own' else
+                          '; после передачи перевозчику (Заказчику) — не отвечает.')]
+    out.append(('6. Приёмка', _num(6, s6)))
+
+    s7 = [f"Гарантия на Сруб — {d['warranty']} с даты акта приёмки" + (' сборки' if asm else '') +
+          ': соответствие п. 1.2 и прочность соединений, выполненных Исполнителем.' +
+          (f" Гарантия на кровельные работы (крепление и герметичность) — {d['roof_warranty']} с даты акта кровельных работ"
+           + ('; на материалы Исполнителя — гарантия производителя.' if d['roof_materials'] == 'executor' else '.')
+           if roof else ''),
+          'Гарантия не распространяется на: свойства древесины и ручной рубки (раздел 4); последствия ' +
+          ('' if roof else 'отсутствия кровли, ') + 'отсутствия защитной обработки, нарушения Памятки' +
+          (', переделки крыши третьими лицами' if roof else '') + '; недостатки основания; разборку, перемещение, сборку '
+          'и переделку Сруба третьими лицами; повреждения при перевозке и разгрузке перевозчиком или Заказчиком; '
+          'естественный износ.',
+          'Гарантийные недостатки устраняются бесплатно в согласованный срок, но не более 45 дней с даты требования. '
+          'Исполнитель вправе осмотреть Сруб, а при споре о причинах недостатка — провести экспертизу.']
+    out.append(('7. Гарантия', _num(7, s7)))
+    out.append(('8. Ответственность', _num(8, [
+        'Стороны отвечают по законодательству РФ. За просрочку оплаты Заказчик платит пени 0,1 % от неоплаченной суммы '
+        'за каждый день.',
+        'Исполнитель не отвечает за просрочку, вызванную Заказчиком, привлечёнными им лицами или обстоятельствами п. 3.2.',
+        'Заказчик вправе отказаться от Договора до сдачи работы, оплатив фактические расходы Исполнителя (в том числе '
+        'закупку и заготовку леса под его размеры и выполненную часть работы); остаток полученных денег возвращается в '
+        'течение 10 дней.',
+    ])))
+    out.append(('9. Споры', _num(9, [
+        'Претензии направляются письменно (в том числе по п. 10.1) и рассматриваются в течение 10 дней. Неурегулированные '
+        'споры решаются в суде по законодательству РФ.',
+    ])))
+    out.append(('10. Прочие условия', _num(10, [
+        f"Уведомления, фото и видео для приёмки, согласования и претензии Стороны направляют в MAX, Telegram, WhatsApp или "
+        f"СМС с телефонов: Исполнитель — {EXECUTOR['phone']}, Заказчик — {d['phone']}. Такая переписка признаётся "
+        'письменной формой; сообщение считается полученным в день доставки.',
+        'Изменения Договора действительны, если согласованы письменно, в том числе по п. 10.1.',
+        'Персональные данные Заказчика обрабатываются для исполнения Договора (п. 5 ч. 1 ст. 6 Федерального закона '
+        '№ 152-ФЗ).',
+        'Заказчик до подписания получил полную информацию о Срубе, свойствах древесины и ручной рубки, ' +
+        ('объёме работ по крыше' if roof else 'отсутствии крыши в Договоре') +
+        ' и правилах эксплуатации (Приложение № 1 — Памятка).',
+        'Договор действует с даты подписания до исполнения обязательств; составлен в двух экземплярах, по одному для '
+        'каждой Стороны.',
+    ])))
+    return out
+
+
+def _not_incl(d):
+    miss = [n for k, n in (('caulk', 'конопатка'), ('insul', 'межвенцовый утеплитель'), ('treat', 'защитная обработка'))
+            if not _has(d, k)]
+    tail = ('Повторную конопатку' if _has(d, 'caulk') else 'Конопатку') + ' рекомендуется делать после основной усадки.'
+    if not miss:
+        return tail
+    what = miss[0] if len(miss) == 1 else ', '.join(miss[:-1]) + ' и ' + miss[-1]
+    verb = 'не входит' if len(miss) == 1 else 'не входят'
+    return f"{what[:1].upper() + what[1:]} в цену {verb}, если не указаны в Договоре. {tail}".replace(
+        'не входит, если не указаны', 'не входит, если не указана' if miss[0] != 'межвенцовый утеплитель' else
+        'не входит, если не указан')
+
+
+MEMO_ROOF_FIRST = ('Если между сборкой и устройством крыши есть перерыв, укройте Сруб от осадков. Своевременно очищайте '
+                   'крышу от снега и наледи; проходки и оборудование на крыше делайте с учётом усадки.')
+
+
+MEMO = [
+    'Сразу после сборки устройте кровлю или надёжное временное укрытие: намокший Сруб темнеет, гниёт и деформируется.',
+    'В первые недели обработайте торцы и поверхность брёвен защитными составами (антисептик, торцевой герметик).',
+    'Сруб ставят на ровное, прочное, горизонтальное основание с гидроизоляцией под первым венцом и проветриванием снизу.',
+    'Учитывайте усадку: стропила — на скользящих опорах, окна и двери — в обсаде (окосячке); не крепите к Срубу жёстко '
+    'стойки, перегородки и обшивку.',
+    'Конопатку делайте после основной усадки (обычно через 6–12 месяцев), повторную — через 1–1,5 года.',
+    'В первый год не прогревайте помещение резко и сильно: быстрая сушка усиливает растрескивание.',
+    'Не допускайте застоя воды у нижних венцов и сугробов, мусора вплотную к стенам.',
+]
+
+
+# ------------------------------------------------------------------ docx
+def _font(run, size=10.5, bold=False, color=None, italic=False):
+    run.font.name = 'Times New Roman'
+    run._element.rPr.rFonts.set(qn('w:eastAsia'), 'Times New Roman')
+    run.font.size = Pt(size)
+    run.bold = bold
+    run.italic = italic
+    if color is not None:
+        run.font.color.rgb = color
+
+
+def _russian(doc):
+    """Язык документа — русский (иначе Word подчёркивает весь текст как ошибки)."""
+    styles = doc.styles.element
+    rpr = styles.find(qn('w:docDefaults')).find(qn('w:rPrDefault')).find(qn('w:rPr'))
+    for holder in [rpr] + [st.element.get_or_add_rPr() for st in doc.styles if st.type == 1]:
+        lang = holder.find(qn('w:lang'))
+        if lang is None:
+            lang = OxmlElement('w:lang'); holder.append(lang)
+        lang.set(qn('w:val'), 'ru-RU'); lang.set(qn('w:eastAsia'), 'ru-RU'); lang.set(qn('w:bidi'), 'ar-SA')
+    settings = doc.settings.element
+    for tag in ('w:hideSpellingErrors', 'w:hideGrammaticalErrors'):
+        if settings.find(qn(tag)) is not None:
+            settings.remove(settings.find(qn(tag)))
+
+
+def _p(doc, text='', size=10.5, bold=False, align=None, before=0, after=3, indent=None, italic=False, color=None):
+    p = doc.add_paragraph()
+    pf = p.paragraph_format
+    pf.space_before, pf.space_after, pf.line_spacing = Pt(before), Pt(after), 1.08
+    if indent is not None:
+        pf.left_indent = Cm(indent)
+    if align:
+        p.alignment = align
+    else:
+        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    if text:
+        _font(p.add_run(text), size, bold, color, italic)
+    return p
+
+
+def _cell(cell, text, bold=False, size=10, align=None):
+    cell.text = ''
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_after = Pt(1)
+    if align:
+        p.alignment = align
+    for i, line in enumerate(str(text).split('\n')):
+        r = p.add_run(line)
+        _font(r, size, bold)
+        if i < len(str(text).split('\n')) - 1:
+            r.add_break()
+
+
+def _borders(table, color='9C8F7A'):
+    tbl = table._tbl
+    pr = tbl.tblPr
+    b = OxmlElement('w:tblBorders')
+    for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        el = OxmlElement(f'w:{side}')
+        el.set(qn('w:val'), 'single'); el.set(qn('w:sz'), '4'); el.set(qn('w:color'), color)
+        b.append(el)
+    pr.append(b)
+
+
+def _no_borders(table):
+    pr = table._tbl.tblPr
+    b = OxmlElement('w:tblBorders')
+    for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        el = OxmlElement(f'w:{side}'); el.set(qn('w:val'), 'nil'); b.append(el)
+    pr.append(b)
+
+
+def _page_break(doc):
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+
+def _footer(doc, number):
+    for s in doc.sections:
+        p = s.footer.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _font(p.add_run(f'Договор № {number} · Исполнитель ____________  Заказчик ____________ · стр. '), 8.5, color=RGBColor(0x77, 0x6B, 0x5A))
+        r = p.add_run()
+        for t, txt in (('begin', None), (None, 'PAGE'), ('end', None)):
+            if t:
+                el = OxmlElement('w:fldChar'); el.set(qn('w:fldCharType'), t); r._r.append(el)
+            else:
+                el = OxmlElement('w:instrText'); el.set(qn('xml:space'), 'preserve'); el.text = txt; r._r.append(el)
+        _font(r, 8.5, color=RGBColor(0x77, 0x6B, 0x5A))
+
+
+def _requisites(doc, d):
+    t = doc.add_table(rows=1, cols=2)
+    _no_borders(t)
+    ex = (f"{EXECUTOR['full']}\nОГРНИП {EXECUTOR['ogrnip']}\nИНН {EXECUTOR['inn']}\nр/с {EXECUTOR['account']}\n"
+          f"{EXECUTOR['bank']}\nБИК {EXECUTOR['bik']}\nк/с {EXECUTOR['corr']}\n{EXECUTOR['city']}\nтел. {EXECUTOR['phone']}")
+    cu = (f"{d['fio']}\nдата рождения: {d['birth']}\nпаспорт {d['passport']}\nвыдан {d['passport_by']} {d['passport_date']}\n"
+          f"адрес регистрации: {d['reg_addr']}\nтел. {d['phone']}")
+    _cell(t.rows[0].cells[0], 'Исполнитель:', True); _cell(t.rows[0].cells[1], 'Заказчик:', True)
+    for cell, txt in ((t.rows[0].cells[0], ex), (t.rows[0].cells[1], cu)):
+        for line in txt.split('\n'):
+            p = cell.add_paragraph(); p.paragraph_format.space_after = Pt(0)
+            _font(p.add_run(line), 10)
+        p = cell.add_paragraph(); p.paragraph_format.space_before = Pt(14)
+    _cell_sign(t.rows[0].cells[0], EXECUTOR['sign'])
+    _cell_sign(t.rows[0].cells[1], d['fio_short'])
+
+
+def _cell_sign(cell, name):
+    p = cell.add_paragraph(); p.paragraph_format.space_before = Pt(6)
+    _font(p.add_run(f'____________________ / {name}'), 10.5)
+
+
+def _signs(doc, d):
+    t = doc.add_table(rows=1, cols=2)
+    _no_borders(t)
+    _cell(t.rows[0].cells[0], 'Исполнитель:', True); _cell(t.rows[0].cells[1], 'Заказчик:', True)
+    _cell_sign(t.rows[0].cells[0], EXECUTOR['sign']); _cell_sign(t.rows[0].cells[1], d['fio_short'])
+
+
+# Доп. работы/услуги: вид → (название по умолчанию, описание-подсказка, пункт договора или '')
+EXTRA_KINDS = {
+    'crane': ('Кран / манипулятор', 'разгрузка и подача брёвен при сборке',
+              'Для крана (манипулятора) Заказчик обеспечивает подъезд, ровную площадку и отсутствие над ней проводов '
+              'и других помех; простой и повторный выезд по причинам, зависящим от Заказчика, оплачивает Заказчик.'),
+    'lumber': ('Пиломатериалы', 'доска, брус — объём и сечения',
+               'Пиломатериалы поставляются естественной влажности, если не указано иное; сучки, трещины усушки, изменение '
+               'цвета и небольшое коробление при высыхании не являются недостатками.'),
+    'insul': ('Межвенцовый утеплитель (лён / джут)', 'укладка между венцами при сборке',
+              'Межвенцовый утеплитель укладывается при сборке; он не исключает щелей после усадки и не заменяет конопатку.'),
+    'caulk': ('Конопатка', 'материал и объём',
+              'Повторная конопатка после усадки в цену не входит, если не указана в п. 1.3.'),
+    'treat': ('Защитная обработка', 'антисептик, торцы — состав',
+              'Защитная обработка выполняется составами по п. 1.3 (если не указаны — на выбор Исполнителя); она снижает, '
+              'но не исключает биопоражение, трещины и изменение цвета; повторная обработка — за Заказчиком.'),
+    'other': ('', '', ''),
+}
+
+
+def _int(v):
+    try:
+        return int(round(float(str(v or 0).replace(' ', '').replace('\u00a0', '').replace('₽', '').replace(',', '.') or 0)))
+    except ValueError:
+        return 0
+
+
+def extras_of(data):
+    """data['extras'] = [{'kind', 'name', 'desc', 'price'}, ...] → очищенный список."""
+    out = []
+    for row in data.get('extras') or []:
+        if isinstance(row, (list, tuple)):
+            row = dict(zip(('name', 'price', 'desc', 'kind'), row))
+        kind = row.get('kind') if row.get('kind') in EXTRA_KINDS else 'other'
+        name = str(row.get('name') or EXTRA_KINDS[kind][0]).strip()[:200]
+        if not name:
+            continue
+        out.append({'kind': kind, 'name': name, 'desc': str(row.get('desc') or '').strip()[:400], 'price': _int(row.get('price'))})
+    return out
+
+
+def _has(d, kind):
+    return any(x['kind'] == kind for x in d['extras'])
+
+
+def exclusions(d):
+    """Что не входит — с учётом выбранной кровли и доп. услуг."""
+    out = [('работы и материалы для крыши сверх указанных в п. 5.1' if d['roof']
+            else 'стропильная система, кровля и кровельные материалы')]
+    caulk, insul = _has(d, 'caulk'), _has(d, 'insul')
+    if not caulk and not insul:
+        out.append('конопатка и межвенцовый утеплитель')
+    elif not caulk:
+        out.append('конопатка')
+    elif not insul:
+        out.append('межвенцовый утеплитель')
+    if not _has(d, 'treat'):
+        out.append('защитная (антисептическая, огнезащитная) обработка')
+    out.append('основание под сруб')
+    if not _has(d, 'lumber'):
+        out.append('пиломатериалы')
+    out += ['столярные изделия', 'инженерные системы', 'отделочные работы']
+    if not _has(d, 'crane'):
+        out.append('работа крана и манипулятора')
+    return out
+
+
+def roof_rows(data):
+    mats = 'Исполнителя (входят в цену)' if data.get('roof_materials') != 'customer' else 'Заказчика'
+    rows = [('Тип и форма крыши', data.get('roof_type')), ('Стропильная система', data.get('roof_frame')),
+            ('Кровельное покрытие', data.get('roof_cover')), ('Также входит', data.get('roof_more')),
+            ('Кровельные материалы', mats)]
+    return [(k, str(v).strip()) for k, v in rows if str(v or '').strip()]
+
+
+def all_items(data, items):
+    """Позиции КП + кровля + доп. услуги — для цены и таблицы стоимости."""
+    out = [(l, int(a)) for l, a in (items or [])]
+    if str(data.get('roof') or '') in ('1', 'on', 'true', 'yes'):
+        try:
+            rp = int(round(float(str(data.get('roof_price') or 0).replace(' ', '').replace(',', '.') or 0)))
+        except ValueError:
+            rp = 0
+        out.append(('Крыша (стропильная система и кровля)', rp))
+    out += [(x['name'], x['price']) for x in extras_of(data)]
+    return out
+
+
+def prepare(data, items=None):
+    """Нормализует значения формы для текста."""
+    def num(k, default=0):
+        s = str(data.get(k) or '').replace(' ', '').replace('\u00a0', '').replace('₽', '').replace(',', '.')
+        try:
+            return int(round(float(s)))
+        except ValueError:
+            return default
+    d = {k: (str(data.get(k) or '').strip()) for k, _, _ in FIELDS}
+    d['price'] = num('price')
+    d['advance'] = num('advance')
+    d['rest'] = max(0, d['price'] - d['advance'])
+    d['delivery_cost'] = num('delivery_cost')
+    d['assembly'] = str(data.get('assembly') or '') in ('1', 'on', 'true', 'yes')
+    d['delivery_mode'] = d['delivery_mode'] if d['delivery_mode'] in ('own', 'carrier', 'pickup') else 'carrier'
+    d['warranty'] = str(data.get('warranty') or '12 (двенадцать) месяцев')
+    d['srub_cost'] = num('srub_cost')
+    d['roof'] = str(data.get('roof') or '') in ('1', 'on', 'true', 'yes')
+    d['roof_materials'] = 'customer' if d['roof_materials'] == 'customer' else 'executor'
+    d['roof_price'] = num('roof_price')
+    d['roof_deadline'] = d['roof_deadline'] or '________________'
+    d['roof_warranty'] = d['roof_warranty'] or d['warranty']
+    d['extras'] = extras_of(data)
+    d['raw'] = data
+    d['assembly_cost'] = sum(int(x) for l, x in (items or []) if str(l).startswith('Сборка')) if d['assembly'] else 0
+    d['before'] = max(0, d['price'] - d['advance'] - d['assembly_cost'] - (d['roof_price'] if d['roof'] else 0))
+    parts = []
+    for label, amount in (items or []):
+        if not amount:
+            continue
+        if label.startswith('Доставка') and d['delivery_mode'] != 'own':
+            continue
+        parts.append(f'{label[:1].lower() + label[1:]} — {rub(amount)}')
+    d['price_parts'] = '; '.join(parts)
+    fio = d['fio'].split()
+    d['fio_short'] = (fio[0] + ' ' + ' '.join(x[0] + '.' for x in fio[1:3])) if fio else '________________'
+    for k in ('fio', 'birth', 'passport', 'passport_by', 'passport_date', 'reg_addr', 'phone', 'obj_addr', 'deadline', 'shipment'):
+        if not d[k]:
+            d[k] = '________________'
+    d['shipment'] = d['shipment'].rstrip('.') if d['shipment'] != '________________' else d['shipment']
+    d['number'] = d['number'] or '____'
+    d['date'] = d['date'] or datetime.now().strftime('%d.%m.%Y')
+    return d
+
+
+def _new_doc():
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_height, sec.page_width = Cm(29.7), Cm(21.0)
+    sec.left_margin = sec.right_margin = Cm(2.0)
+    sec.top_margin, sec.bottom_margin = Cm(1.6), Cm(1.6)
+    st = doc.styles['Normal']
+    st.font.name = 'Times New Roman'; st.font.size = Pt(10.5)
+    st.element.rPr.rFonts.set(qn('w:eastAsia'), 'Times New Roman')
+    _russian(doc)
+    return doc
+
+
+def build_docx(data, r=None, items=None, model_png=None):
+    """Договор (.docx). model_png больше не используется — картинки в договоре нет."""
+    items = all_items(data, items)
+    d = prepare(data, items)
+    d['spec'] = spec_line(r, data)
+    doc = _new_doc()
+    _footer(doc, d['number'])
+    _p(doc, f"ДОГОВОР ПОДРЯДА № {d['number']}", 14, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
+    _p(doc, 'на изготовление сруба ручной рубки', 11, False, WD_ALIGN_PARAGRAPH.CENTER, after=6)
+    t = doc.add_table(rows=1, cols=2); _no_borders(t)
+    _cell(t.rows[0].cells[0], 'г. Никольск'); _cell(t.rows[0].cells[1], date_words(d['date']), align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _p(doc, after=2)
+    _p(doc, f"{EXECUTOR['full']} (ОГРНИП {EXECUTOR['ogrnip']}, ИНН {EXECUTOR['inn']}) (далее — Исполнитель) и гражданин(ка) "
+            f"РФ {d['fio']}, дата рождения {d['birth']}, паспорт {d['passport']}, выдан {d['passport_by']} "
+            f"{d['passport_date']}, адрес регистрации: {d['reg_addr']} (далее — Заказчик), вместе — Стороны, заключили "
+            'настоящий договор (далее — Договор).', after=4)
+    for title, items_ in clauses(d):
+        _p(doc, title, 11, True, WD_ALIGN_PARAGRAPH.LEFT, before=6, after=2, color=GREEN)
+        for it in items_:
+            if it.startswith('   '):
+                _p(doc, it.strip(), indent=0.6, after=1)
+            else:
+                _p(doc, it, after=2)
+    _p(doc, '11. Реквизиты и подписи сторон', 11, True, WD_ALIGN_PARAGRAPH.LEFT, before=8, after=4, color=GREEN)
+    _requisites(doc, d)
+
+    # Приложение 1 — памятка
+    _page_break(doc)
+    _p(doc, f"Приложение № 1 к договору № {d['number']} от {d['date']}", 9.5, align=WD_ALIGN_PARAGRAPH.RIGHT, italic=True)
+    _p(doc, 'ПАМЯТКА ПО ХРАНЕНИЮ И ЭКСПЛУАТАЦИИ СРУБА', 13, True, WD_ALIGN_PARAGRAPH.CENTER, before=6, after=6, color=GREEN)
+    _p(doc, 'Сруб сделан вручную из натурального бревна естественной влажности: после сборки он сохнет и даёт усадку, '
+            'появляются трещины и щели между венцами, которые закрываются конопаткой. Это нормальные свойства дерева. '
+            'Чтобы Сруб служил долго:', after=4)
+    memo = ([MEMO_ROOF_FIRST] + MEMO[1:]) if d['roof'] else MEMO
+    for i, m in enumerate(memo, 1):
+        _p(doc, f'{i}. {m}', indent=0.3, after=2)
+    _p(doc, 'Последствия нарушения Памятки не являются гарантийным случаем (разделы 5 и 7 Договора).' if d['roof'] else
+            'Крыша в Договор не входит (раздел 5 Договора). Последствия отсутствия кровли и нарушения Памятки не являются '
+            'гарантийным случаем.', bold=True, before=4, after=10)
+    _p(doc, 'С Памяткой ознакомлен(а), экземпляр получил(а):', after=10)
+    _p(doc, f"Заказчик ____________________ / {d['fio_short']}", align=WD_ALIGN_PARAGRAPH.LEFT)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------------ акты (отдельные документы)
+ACT_KINDS = {
+    'srub': 'Акт приёмки сруба',
+    'assembly': 'Акт сдачи-приёмки сборки',
+    'roof': 'Акт сдачи-приёмки кровельных работ',
+    'extras': 'Акт сдачи-приёмки дополнительных работ',
+}
+
+
+def act_kinds(data):
+    """Какие акты есть смысл формировать по этому договору."""
+    out = ['srub']
+    if str(data.get('assembly') or '') in ('1', 'on', 'true', 'yes'):
+        out.append('assembly')
+    if str(data.get('roof') or '') in ('1', 'on', 'true', 'yes'):
+        out.append('roof')
+    if extras_of(data):
+        out.append('extras')
+    return out
+
+
+def build_act_docx(data, kind='srub', r=None, act_date=''):
+    """Отдельный акт под клиента по данным договора. Пункта «Замечания» нет."""
+    d = prepare(data)
+    kind = kind if kind in ACT_KINDS else 'srub'
+    doc = _new_doc()
+    ref = f"к договору подряда № {d['number']} от {date_words(d['date'])}"
+    _p(doc, ACT_KINDS[kind].upper(), 14, True, WD_ALIGN_PARAGRAPH.CENTER, after=0, color=GREEN)
+    _p(doc, ref, 11, False, WD_ALIGN_PARAGRAPH.CENTER, after=8)
+    t = doc.add_table(rows=1, cols=2); _no_borders(t)
+    place = 'г. Никольск' if kind == 'srub' else (d['obj_addr'] if d['obj_addr'] != '________________' else 'г. Никольск')
+    _cell(t.rows[0].cells[0], place)
+    _cell(t.rows[0].cells[1], date_words(act_date) if act_date else '«____» ______________ 20___ г.', align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _p(doc, after=4)
+    _p(doc, f"{EXECUTOR['full']} (ОГРНИП {EXECUTOR['ogrnip']}), именуемый в дальнейшем «Исполнитель», и {d['fio']}, "
+            f"паспорт {d['passport']}, именуемый(ая) в дальнейшем «Заказчик», составили настоящий акт о нижеследующем.", after=6)
+    if kind == 'srub':
+        lines = [
+            f"1. Исполнитель изготовил, а Заказчик принял Сруб по договору подряда № {d['number']} от {d['date']} "
+            '(далее — Договор) в соответствии с п. 1.2 Договора.',
+            '2. Способ приёмки:  ☐ лично на площадке Исполнителя   ☐ по фото- и видеоматериалам (п. 6.1 Договора).',
+            '3. Сруб соответствует п. 1.2 Договора по размерам, высоте стен, диаметру бревна, виду рубки и комплектации. '
+            'Естественные свойства древесины и ручной рубки (раздел 4 Договора) недостатками не являются.',
+            '4. Сруб промаркирован; количество мест (пачек) брёвен при разборке: _______.',
+            '5. Риск случайной гибели или повреждения Сруба переходит к Заказчику с даты подписания настоящего акта '
+            '(п. 6.5 Договора).',
+        ]
+    elif kind == 'assembly':
+        lines = [
+            f"1. Исполнитель выполнил, а Заказчик принял сборку Сруба по адресу: {d['obj_addr']} по договору подряда "
+            f"№ {d['number']} от {d['date']} (далее — Договор).",
+            '2. Сборка выполнена на основании, подготовленном Заказчиком (п. 6.4 Договора), в соответствии с Договором.',
+            '3. Щели и зазоры между венцами, трещины усушки и другие естественные свойства древесины и ручной рубки, '
+            'а также последующая усадка Сруба (раздел 4 Договора) недостатками не являются.',
+            '4. Гарантийный срок на Сруб исчисляется с даты подписания настоящего акта (п. 7.1 Договора).',
+        ]
+    elif kind == 'roof':
+        rr = '; '.join(f'{k.lower()}: {v}' for k, v in roof_rows(data))
+        lines = [
+            f"1. Исполнитель выполнил, а Заказчик принял работы по устройству крыши на Срубе по адресу: {d['obj_addr']} "
+            f"по договору подряда № {d['number']} от {d['date']} (далее — Договор) в объёме п. 5.1 Договора"
+            + (f' ({rr})' if rr else '') + '.',
+            '2. Стропильная система выполнена с учётом усадки Сруба (п. 5.3 Договора).',
+            '3. Гарантийный срок на кровельные работы исчисляется с даты подписания настоящего акта (п. 7.1 Договора).',
+            '4. Правила эксплуатации крыши и Сруба — в Памятке (Приложение № 1 к Договору).',
+        ]
+    else:
+        lines = [f"1. Исполнитель выполнил (поставил), а Заказчик принял дополнительные работы, материалы и услуги по "
+                 f"договору подряда № {d['number']} от {d['date']} (далее — Договор):"]
+    for line in lines:
+        _p(doc, line, after=5)
+    if kind == 'extras':
+        t = doc.add_table(rows=len(d['extras']), cols=3); _borders(t)
+        for i, x in enumerate(d['extras']):
+            _cell(t.rows[i].cells[0], x['name'], True); _cell(t.rows[i].cells[1], x['desc'] or '—')
+            _cell(t.rows[i].cells[2], rub(x['price']) if x['price'] else 'входит в цену', align=WD_ALIGN_PARAGRAPH.RIGHT)
+        _p(doc, '2. Работы выполнены, материалы поставлены в объёме, указанном в п. 1.3 Договора.',
+           before=6, after=5)
+    _p(doc, 'Акт составлен в двух экземплярах, по одному для каждой Стороны.', before=4)
+    _p(doc, before=12)
+    _signs(doc, d)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()

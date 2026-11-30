@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS tasks(
   notified REAL, created REAL, created_by INTEGER);
 CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks(done, due);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS contracts(
+  id INTEGER PRIMARY KEY, client_id INTEGER, quote_id INTEGER, number TEXT, price INTEGER DEFAULT 0,
+  data TEXT, user_id INTEGER, created REAL, updated REAL);
+CREATE INDEX IF NOT EXISTS ix_contracts_client ON contracts(client_id);
 """
 
 
@@ -596,3 +600,40 @@ def backup_bytes():
             src.backup(dst)
         src.close(); dst.close()
         return path.read_bytes()
+
+
+# ---------------------------------------------------------------- договоры
+def next_contract_number():
+    """«26-001»: год + порядковый номер в году."""
+    yy = datetime.now().strftime('%y')
+    with conn() as c:
+        rows = c.execute("SELECT number FROM contracts WHERE number LIKE ?", (yy + '-%',)).fetchall()
+    seq = max([int(r['number'].split('-')[1]) for r in rows if r['number'].split('-')[1].isdigit()] + [0]) + 1
+    return f'{yy}-{seq:03d}'
+
+
+def save_contract(cid, qid, number, price, data, user_id, contract_id=None):
+    import json
+    js = json.dumps(data, ensure_ascii=False)
+    with conn() as c:
+        if contract_id:
+            c.execute('UPDATE contracts SET number=?, price=?, data=?, updated=?, quote_id=? WHERE id=?',
+                      (number, int(price or 0), js, now(), qid, contract_id))
+            event(c, cid, user_id, 'note', f'Договор № {number} изменён · {rub(price)}')
+            return contract_id
+        new_id = c.execute('INSERT INTO contracts(client_id,quote_id,number,price,data,user_id,created,updated) VALUES(?,?,?,?,?,?,?,?)',
+                           (cid, qid, number, int(price or 0), js, user_id, now(), now())).lastrowid
+        event(c, cid, user_id, 'note', f'Договор № {number} сформирован · {rub(price)}')
+        return new_id
+
+
+def contract_row(ctid):
+    with conn() as c:
+        return c.execute('SELECT ct.*, cl.name AS client_name, u.name AS user_name FROM contracts ct '
+                         'LEFT JOIN clients cl ON cl.id=ct.client_id LEFT JOIN users u ON u.id=ct.user_id WHERE ct.id=?',
+                         (ctid,)).fetchone()
+
+
+def client_contracts(cid):
+    with conn() as c:
+        return c.execute('SELECT * FROM contracts WHERE client_id=? ORDER BY created DESC', (cid,)).fetchall()

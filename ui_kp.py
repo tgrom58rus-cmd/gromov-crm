@@ -118,7 +118,7 @@ def kp_done_page(q, payload, me, csrf, model_q='', **kw):
 <p>1. Скачайте PDF. &nbsp;2. Отправьте его клиенту в MAX.</p>
 <div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
 <a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
-{f'<a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
+{f'<a class="btn" href="/contract/new?quote={q["id"]}">📝 Сформировать договор</a><a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
 {_model_block(model_q)}
 <section class="panel"><header class="ph"><h2>Позиции</h2></header><div class="pb"><table class="tbl">{items}<tr><th>Итого</th><th class="num">{db.rub(q["total"])}</th></tr></table>
 {f'<p class="muted">Комментарий: {e(payload.get("note"))}</p>' if payload.get("note") else ''}</div></section></div>'''

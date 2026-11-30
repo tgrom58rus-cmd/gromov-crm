@@ -87,8 +87,8 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
-<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=25"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=25"></script></body></html>'''
+<title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=26"></head>
+<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=26"></script></body></html>'''
 
 
 def login_page(error=''):
@@ -384,7 +384,8 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
         crm = q['source'] == 'crm'
         title = ('КП' if crm else 'Расчёт клиента') + (f' № GL-{e(q["number"])}' if q['number'] else '')
         acts = ((f'<a class="btn sm" href="/kp/{q["id"]}.pdf" target="_blank">📄 PDF</a>' if crm else '')
-                + (f'<a class="btn sm" href="/kp?from={q["id"]}">✎ Изменить и сделать КП</a>' if q['payload'] else ''))
+                + (f'<a class="btn sm" href="/kp?from={q["id"]}">✎ Изменить и сделать КП</a>' if q['payload'] else '')
+                + (f'<a class="btn sm" href="/contract/new?quote={q["id"]}">📝 Договор</a>' if q['payload'] else ''))
         note = '' if crm else ' · клиент посчитал сам на сайте или в боте'
         details = f'<details><summary>Подробнее</summary><pre>{e(q["summary"])}</pre></details>' if q['summary'] else ''
         return (f'<li><div class="q-top"><b>{title}</b><span class="q-sum">{db.rub(q["total"])}</span></div>'
@@ -392,6 +393,16 @@ def client_page(cl, evs, tasks, qts, users, me, csrf, **kw):
                 + (f'<div class="row q-act">{acts}</div>' if acts else '') + details + '</li>')
     quote_items = ''.join(quote_li(q) for q in qts) or '<li class="muted">КП ещё не делали.</li>'
     kp = panel('КП и расчёты', f'<ul class="quotes">{quote_items}</ul>', '₽', f'<a class="btn sm" href="/kp?client={cid}">+ Новое КП</a>', 'z-kp')
+    cts = db.client_contracts(cid)
+    ct_items = ''.join(
+        f'<li><div class="q-top"><a href="/contract/{c["id"]}"><b>Договор № {e(c["number"])}</b></a><span class="q-sum">{db.rub(c["price"])}</span></div>'
+        f'<div class="muted small">{e(db.fmt_dt(c["updated"] or c["created"]))}</div>'
+        f'<div class="row q-act"><a class="btn sm" href="/contract/{c["id"]}.docx" download>📄 Договор</a>'
+        f'<a class="btn sm" href="/contract/{c["id"]}/act/srub.docx" download>📋 Акт приёмки</a>'
+        f'<a class="btn sm" href="/contract/{c["id"]}">Все документы</a></div></li>' for c in cts)
+    has_q = any(q['payload'] for q in qts)
+    kp += panel('Договоры', f'<ul class="quotes">{ct_items or "<li class=muted>Договор ещё не составляли. Нажмите «📝 Договор» у нужного КП.</li>"}</ul>', '📝',
+                f'<a class="btn sm" href="/contract/new?client={cid}">+ Договор</a>' if has_q else '', 'z-ct')
 
     body = (f'<a class="back" href="/">← Воронка</a>{head}{stage}{lost_dlg}'
             f'<div class="grid2"><div>{comm}{tasks_panel}{hist}</div><div>{about}{kp}</div></div>{tpl_dlg}')

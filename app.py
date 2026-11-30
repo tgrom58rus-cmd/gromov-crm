@@ -17,6 +17,8 @@ import tgbot
 import ui
 import ui_ad
 import ui_kp
+import ui_contract
+from kp.contract import FIELDS as _CT_FIELDS
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 log = logging.getLogger('crm')
@@ -485,6 +487,182 @@ async def kp_pdf(request):
                         headers={'Content-Disposition': f'inline; filename="{fname}"', 'Cache-Control': 'private, no-store'})
 
 
+# ---------------------------------------------------------------- договоры
+CT_FIELDS = [k for k, _, _ in _CT_FIELDS]
+
+
+def _ct_items(data):
+    """Позиции КП для договора: доставка — по выбранному режиму и сумме из формы."""
+    out = []
+    for l, a in data.get('items') or []:
+        if str(l).startswith(('Доставка', 'Самовывоз')):
+            if data.get('delivery_mode') == 'own' and int(data.get('delivery_cost') or 0):
+                out.append((str(l) if str(l).startswith('Доставка') else 'Доставка', int(data.get('delivery_cost') or 0)))
+            continue
+        out.append((str(l), int(a)))
+    return out
+
+
+def _quote_for(q):
+    import json
+    pl = json.loads(q['payload']) if q and q['payload'] else None
+    if not pl:
+        return None, None, None
+    s = _kp_service()
+    try:
+        r = s.calculate({k: str(v) for k, v in pl['params'].items()})
+    except (ValueError, KeyError, TypeError):
+        r = None
+    items = [(str(l), int(a)) for l, a, *_ in pl.get('items', [])]
+    return pl, r, items
+
+
+async def contract_new(request):
+    import json
+    from datetime import datetime, timedelta
+    from kp import contract as K
+    me = request['user']
+    qd = request.query
+    ct = db.contract_row(int(qd['from'])) if qd.get('from', '').isdigit() else None
+    if ct:
+        data = json.loads(ct['data'])
+        q = db.quote_row(ct['quote_id']) if ct['quote_id'] else None
+        cl = db.client(ct['client_id'])
+        items = [(str(l), int(a)) for l, a in data.get('items') or []]
+        r = None
+        if data.get('params'):
+            try:
+                r = _kp_service().calculate(data['params'])
+            except (ValueError, KeyError, TypeError):
+                r = None
+        v = dict(data)
+    else:
+        q = db.quote_row(int(qd['quote'])) if qd.get('quote', '').isdigit() else None
+        if not q and qd.get('client', '').isdigit():
+            q = next((x for x in db.quotes(int(qd['client'])) if x['payload']), None)
+            q = db.quote_row(q['id']) if q else None
+        if not q or not q['payload'] or not q['client_id']:
+            back(f'/c/{qd["client"]}' if qd.get('client', '').isdigit() else '/', 'Сначала сделайте КП для клиента — договор собирается из него')
+        cl = db.client(q['client_id'])
+        pl, r, items = _quote_for(q)
+        prev = db.client_contracts(cl['id'])
+        v = {k: '' for k in CT_FIELDS}
+        if prev:  # паспорт и адреса — из прошлого договора этого клиента
+            pd = json.loads(prev[0]['data'])
+            for k in ('fio', 'birth', 'passport', 'passport_by', 'passport_date', 'reg_addr', 'phone', 'obj_addr', 'wood'):
+                v[k] = pd.get(k, '')
+        v['fio'] = v['fio'] or (cl['name'] if len((cl['name'] or '').split()) >= 2 else '')
+        v['phone'] = v['phone'] or cl['phone'] or ''
+        v['obj_addr'] = v['obj_addr'] or cl['city'] or ''
+        dl = next((a for l, a in items if l.startswith('Доставка')), 0)
+        v['delivery_mode'] = 'own' if dl else 'pickup'
+        v['delivery_cost'] = str(dl or '')
+        v['assembly'] = '1' if any(l.startswith('Сборка') and a for l, a in items) else ''
+        v['price'] = str(sum(a for _, a in items))
+        v['advance'] = str(K.advance_for(K.srub_cost(items)))
+        v['number'] = db.next_contract_number()
+        v['date'] = datetime.now().strftime('%d.%m.%Y')
+        v['deadline'] = (datetime.now() + timedelta(days=30)).strftime('%d.%m.%Y')
+        v['warranty'] = '12 (двенадцать) месяцев'
+        v['extras'] = []
+    if not cl:
+        raise web.HTTPNotFound(text='Клиент не найден')
+    if q is None:
+        q = {'id': ct['quote_id'] if ct else '', 'number': ''}
+    obj_line = _kp_service().object_line(r) if r else ''
+    return html(ui_contract.contract_form(cl, q, items, obj_line, v, me, contract_id=ct['id'] if ct else None, **kw(request)))
+
+
+async def contract_make(request):
+    import json
+    from kp import contract as K
+    d = await request.post()
+    me = request['user']
+    cid = int(d.get('client_id') or 0)
+    cl = db.client(cid) if cid else None
+    if not cl:
+        back('/', 'Клиент не найден')
+    ctid = int(d['contract_id']) if d.get('contract_id', '').isdigit() else None
+    old = db.contract_row(ctid) if ctid else None
+    if old:
+        od = json.loads(old['data'])
+        params, items, qid = od.get('params'), od.get('items'), old['quote_id']
+    else:
+        qid = int(d['quote_id']) if d.get('quote_id', '').isdigit() else None
+        q = db.quote_row(qid) if qid else None
+        if not q or q['client_id'] != cid:
+            back(f'/c/{cid}', 'КП не найдено')
+        pl, _, its = _quote_for(q)
+        params, items = (pl or {}).get('params'), [[l, a] for l, a in (its or [])]
+    data = {k: str(d.get(k, '')).strip()[:400] for k in CT_FIELDS}
+    data['assembly'] = '1' if d.get('assembly') else ''
+    data['roof'] = '1' if d.get('roof') else ''
+    for k in ('price', 'advance', 'delivery_cost', 'roof_price', 'srub_cost'):
+        data[k] = str(to_int(d.get(k)))
+    data['srub_cost'] = str(K.srub_cost(items or []))
+    data['extras'] = [{'kind': k, 'name': n.strip()[:200], 'desc': ds.strip()[:400], 'price': to_int(pr)}
+                      for k, n, ds, pr in zip(d.getall('extra_kind', []), d.getall('extra_name', []),
+                                              d.getall('extra_desc', []), d.getall('extra_price', [])) if n.strip()]
+    data['params'], data['items'] = params, items
+    number = data['number'] or db.next_contract_number()
+    data['number'] = number
+    new_id = db.save_contract(cid, qid, number, to_int(data['price']), data, me['id'], ctid)
+    if d.get('to_stage') and cl['stage'] in ('new', 'contacted', 'discuss', 'quote', 'meeting'):
+        db.set_stage(cid, 'contract', me['id'])
+    back(f'/contract/{new_id}', 'Договор сформирован')
+
+
+def _ct_load(request):
+    import json
+    ct = db.contract_row(int(request.match_info['id']))
+    if not ct:
+        raise web.HTTPNotFound(text='Договор не найден')
+    return ct, json.loads(ct['data'])
+
+
+async def contract_view(request):
+    ct, data = _ct_load(request)
+    return html(ui_contract.contract_done_page(ct, data, db.client(ct['client_id']), request['user'], **kw(request)))
+
+
+def _docx_response(body, name):
+    from urllib.parse import quote
+    ascii_name = ''.join(ch if ch.isascii() and (ch.isalnum() or ch in '-_.') else '_' for ch in name)
+    return web.Response(body=body, content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                        headers={'Content-Disposition': f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}',
+                                 'Cache-Control': 'private, no-store'})
+
+
+def _ct_r(data):
+    if not data.get('params'):
+        return None
+    try:
+        return _kp_service().calculate({k: str(v) for k, v in data['params'].items()})
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _surname(data):
+    return (str(data.get('fio') or '').split() or ['клиент'])[0]
+
+
+async def contract_docx(request):
+    from kp import contract as K
+    ct, data = _ct_load(request)
+    body = await asyncio.to_thread(K.build_docx, data, _ct_r(data), _ct_items(data))
+    return _docx_response(body, f'Договор {ct["number"]} {_surname(data)}.docx')
+
+
+async def contract_act(request):
+    from kp import contract as K
+    ct, data = _ct_load(request)
+    kind = request.match_info['kind']
+    if kind not in K.ACT_KINDS:
+        raise web.HTTPNotFound(text='Нет такого акта')
+    body = await asyncio.to_thread(K.build_act_docx, data, kind)
+    return _docx_response(body, f'{K.ACT_KINDS[kind]} {ct["number"]} {_surname(data)}.docx')
+
+
 # ---------------------------------------------------------------- настройки
 async def settings(request):
     me = request['user']
@@ -617,6 +795,9 @@ def make_app():
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
     r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
+    r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
+    r.add_get('/contract/{id:\\d+}', contract_view); r.add_get('/contract/{id:\\d+}.docx', contract_docx)
+    r.add_get('/contract/{id:\\d+}/act/{kind}.docx', contract_act)
     r.add_post('/api/lead', api_lead); r.add_get('/health', health)
     r.add_get('/static/{name}', static)
     app.cleanup_ctx.append(tgbot.lifecycle)

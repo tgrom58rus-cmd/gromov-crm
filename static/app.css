@@ -330,3 +330,12 @@ li.warn{margin-bottom:8px}
 .kp-3d-img span{position:absolute;font-size:13px}
 .kp-link{display:flex;gap:6px;margin-top:4px}
 .kp-link input{flex:1;min-width:0;font-size:12.5px}
+/* договор */
+.ct .req{color:#b5462f;font-style:normal}
+.ct .chips{margin:8px 0 10px}
+.ex-row{display:grid;grid-template-columns:1.1fr 1.6fr .8fr auto;gap:6px;margin-bottom:6px;align-items:center}
+.ex-row input{min-width:0}
+.ct .seg{margin:4px 0 10px}
+.ct .tbl{margin-bottom:10px}
+#ct-calc{background:#f6efe2;border-radius:8px;padding:8px 10px;line-height:1.5}
+@media (max-width:760px){.ex-row{grid-template-columns:1fr 1fr}.ex-row input[name=extra_desc]{grid-column:1/-1;order:3}}
