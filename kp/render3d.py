@@ -190,7 +190,7 @@ def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
     bow = (.012 + rnd.random() * .02) * (2.2 if wild else 1) * min(1, length / 4)
     bow_a = rnd.random() * math.tau
     s1, s2 = rnd.random() * 10, rnd.random() * 10
-    hs = max(3, int(length * 1.6))
+    hs = max(4, int(length * 3))
     ang = np.linspace(0, math.tau, RS + 1)[:-1]
     t = np.linspace(0, 1, hs + 1)
     T_, A_ = np.meshgrid(t, ang, indexing='ij')
@@ -248,12 +248,61 @@ def _normalize(v):
     return v / np.linalg.norm(v)
 
 
+def _raster(TQ, W_, H_):
+    """Z-буфер пачками: для каждого пикселя — ближайший треугольник и барицентрические веса.
+    Треугольники группируются по размеру рамки, каждая пачка считается векторно (numpy)."""
+    zbuf = np.full(W_ * H_, np.inf, np.float32)
+    tbuf = np.zeros(W_ * H_, np.int32); abuf = np.zeros(W_ * H_, np.float32); bbuf = np.zeros(W_ * H_, np.float32)
+    a, b, c = TQ[:, 0], TQ[:, 1], TQ[:, 2]
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    X0 = np.maximum(0, np.floor(TQ[:, :, 0].min(1))).astype(np.int32); X1 = np.minimum(W_ - 1, np.ceil(TQ[:, :, 0].max(1))).astype(np.int32)
+    Y0 = np.maximum(0, np.floor(TQ[:, :, 1].min(1))).astype(np.int32); Y1 = np.minimum(H_ - 1, np.ceil(TQ[:, :, 1].max(1))).astype(np.int32)
+    ok = (np.abs(area) > 1e-6) & (X1 >= X0) & (Y1 >= Y0) & (TQ[:, :, 2].min(1) > 0)
+    ia = np.where(ok, 1 / np.where(ok, area, 1), 0).astype(np.float32)
+    # класс рамки по ширине и высоте отдельно (степени двойки) — меньше пустых пикселей
+    def cls(n):   # ступени по 4 пикселя до 32, дальше по 16, по 64 и степени двойки
+        return np.where(n <= 32, -(-n // 4) * 4, np.where(n <= 128, -(-n // 16) * 16, np.where(n <= 512, -(-n // 64) * 64, 2 ** np.ceil(np.log2(np.maximum(n, 1))).astype(np.int64))))
+    cw = cls((X1 - X0 + 1).astype(np.int64)); ch = cls((Y1 - Y0 + 1).astype(np.int64))
+    key = np.where(ok, cw * 100000 + ch, -1)
+    for kk in np.unique(key[key >= 0]):
+        sel = np.nonzero(key == kk)[0]
+        Sw, Sh = int(kk // 100000), int(kk % 100000)
+        oy, ox = np.divmod(np.arange(Sw * Sh, dtype=np.int32), Sw)
+        step = max(1, 400_000 // (Sw * Sh))
+        for i in range(0, len(sel), step):
+            k = sel[i:i + step]
+            px = X0[k, None] + ox[None]; py = Y0[k, None] + oy[None]
+            valid = (px <= X1[k, None]) & (py <= Y1[k, None])
+            fx = px + np.float32(.5); fy = py + np.float32(.5)
+            ax, ay, az = a[k, 0, None], a[k, 1, None], a[k, 2, None]
+            bx, by, bz = b[k, 0, None], b[k, 1, None], b[k, 2, None]
+            cx, cy, cz = c[k, 0, None], c[k, 1, None], c[k, 2, None]
+            inv = ia[k, None]
+            w0 = ((bx - fx) * (cy - fy) - (by - fy) * (cx - fx)) * inv
+            w1 = ((cx - fx) * (ay - fy) - (cy - fy) * (ax - fx)) * inv
+            m = valid & (w0 >= -1e-4) & (w1 >= -1e-4) & (w0 + w1 <= 1 + 1e-4)
+            if not m.any():
+                continue
+            w0m, w1m = w0[m], w1[m]
+            z = (w0 * az + w1 * bz + (1 - w0 - w1) * cz)[m]
+            pix = (py * W_ + px)[m]
+            tri = np.broadcast_to(k[:, None], m.shape)[m]
+            closer = z < zbuf[pix]
+            if not closer.any():
+                continue
+            f = np.nonzero(closer)[0]
+            f = f[np.argsort(-z[f], kind='stable')]         # от дальних к ближним: ближний пишется последним
+            ps = pix[f]
+            zbuf[ps] = z[f]; tbuf[ps] = tri[f]; abuf[ps] = w0m[f]; bbuf[ps] = w1m[f]
+    return zbuf.reshape(H_, W_), tbuf.reshape(H_, W_), abuf.reshape(H_, W_), bbuf.reshape(H_, W_)
+
+
 def render(S, width=1200, height=800, labels=True, title=True):
     logs, info = build_logs(S)
     _CTX['wild'] = S['cut'] == 'дикий'
     meshes = [_log_mesh(*lg, info['dmin'], info['dmax']) for lg in logs]
-    ss = 2
-    W_, H_ = width * ss, height * ss
+    ss = 1.6   # суперсэмплинг: сглаживание краёв
+    W_, H_ = int(width * ss), int(height * ss)
     # камера: тот же ракурс, что у живой модели
     center = np.array([info['extX'] / 2, info['top'] * .42, 0])
     vdir = _normalize(np.array([1, .62, 1.25]))
@@ -276,60 +325,20 @@ def render(S, width=1200, height=800, labels=True, title=True):
     oy = H_ * (top_pad + (1 - top_pad - .06)) / 2 + (mn[1] + mx[1]) / 2 * sc
     to_screen = lambda q: np.stack([ox + q[..., 0] * sc, oy - q[..., 1] * sc, q[..., 2]], -1)
 
-    zbuf = np.full((H_, W_), np.inf, np.float32)
-    cbuf = np.zeros((H_, W_, 3), np.uint8)      # цвет сразу при растеризации — так меньше памяти
     sun = _normalize(np.array([9, 16, 7.]))
     fill = _normalize(np.array([-10, 6, -8.]))
-    side = np.array([232, 176, 102], np.float32)
-    capc = np.array([238, 205, 148], np.float32); bark = np.array([150, 102, 56], np.float32)
-
-    def shade(n, u, cr, tint, seed):
-        n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
-        light = .74 + .08 * n[:, 1] + .46 * np.clip(n @ sun, 0, 1) + .1 * np.clip(n @ fill, 0, 1)
-        if cr.max() > 0:   # торец: годичные кольца и кора по краю
-            rad = np.clip(cr - .0001, 0, 1)
-            rings = 1 - .11 * (np.sin(rad * 48 + seed) > .55) - .05 * np.sin(rad * 17 + seed)
-            col = np.where((rad > .9)[:, None], bark[None], capc[None] * rings[:, None])
-            col = np.where((cr > 0)[:, None], col, side[None] * tint)
-        else:
-            grain = 1 + .055 * np.sin(u * math.tau * 9 + seed) + .035 * np.sin(u * math.tau * 23 + seed * 2.3) + .02 * np.sin(u * math.tau * 51 + seed)
-            col = side[None] * (grain * tint)[:, None]
-        col = col * light[:, None]
-        gray = col.mean(1, keepdims=True); col = gray + (col - gray) * 1.12   # тёплая сосна, как на фото
-        return np.clip(col, 0, 255).astype(np.uint8)
-    for P, N, U, CAP, tris, tint, seed, kind in meshes:
+    # все видимые треугольники сцены — одним массивом
+    TQ, TN, TU, TC, TM = [], [], [], [], []
+    tints, seeds = [], []
+    for mi, (P, N, U, CAP, tris, tint, seed, kind) in enumerate(meshes):
+        tints.append(tint); seeds.append(seed)
         Q = to_screen(project(P))
-        facing = (N @ (-vdir)) > -.25            # отсечь задние грани (быстрее вдвое)
-        for t in tris:
-            if not facing[t].any():
-                continue
-            a, b, c = Q[t[0]], Q[t[1]], Q[t[2]]
-            x0 = int(max(0, math.floor(min(a[0], b[0], c[0])))); x1 = int(min(W_ - 1, math.ceil(max(a[0], b[0], c[0]))))
-            y0 = int(max(0, math.floor(min(a[1], b[1], c[1])))); y1 = int(min(H_ - 1, math.ceil(max(a[1], b[1], c[1]))))
-            if x1 < x0 or y1 < y0:
-                continue
-            area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-            if abs(area) < 1e-9:
-                continue
-            xs = np.arange(x0, x1 + 1) + .5; ys = np.arange(y0, y1 + 1) + .5
-            X, Y = np.meshgrid(xs, ys)
-            w0 = ((b[0] - X) * (c[1] - Y) - (b[1] - Y) * (c[0] - X)) / area
-            w1 = ((c[0] - X) * (a[1] - Y) - (c[1] - Y) * (a[0] - X)) / area
-            w2 = 1 - w0 - w1
-            inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
-            if not inside.any():
-                continue
-            zz = w0 * a[2] + w1 * b[2] + w2 * c[2]
-            zb = zbuf[y0:y1 + 1, x0:x1 + 1]
-            m = inside & (zz < zb)
-            if not m.any():
-                continue
-            zb[m] = zz[m]
-            a0, a1, a2 = w0[m], w1[m], w2[m]
-            n = a0[:, None] * N[t[0]] + a1[:, None] * N[t[1]] + a2[:, None] * N[t[2]]
-            u = a0 * U[t[0]] + a1 * U[t[1]] + a2 * U[t[2]]
-            cr = a0 * CAP[t[0]] + a1 * CAP[t[1]] + a2 * CAP[t[2]]
-            cbuf[y0:y1 + 1, x0:x1 + 1][m] = shade(n, u, cr, tint, seed)
+        T = tris[((N @ (-vdir)) > -.02)[tris].any(1)]       # отсечь задние грани
+        TQ.append(Q[T]); TN.append(N[T]); TU.append(U[T]); TC.append(CAP[T]); TM.append(np.full(len(T), mi, np.int32))
+    TQ = np.concatenate(TQ).astype(np.float32); TN = np.concatenate(TN).astype(np.float32)
+    TU = np.concatenate(TU).astype(np.float32); TC = np.concatenate(TC).astype(np.float32); TM = np.concatenate(TM)
+    zbuf = _raster(TQ, W_, H_)
+    tri_id, wa, wb = zbuf[1], zbuf[2], zbuf[3]; zbuf = zbuf[0]
 
     # фон и мягкая тень на земле
     yy = np.linspace(0, 1, H_, dtype=np.float32)[:, None]
@@ -349,7 +358,28 @@ def render(S, width=1200, height=800, labels=True, title=True):
     img = (col_bg * (1 - shadow * .42)).astype(np.uint8); del shadow
 
     hit = np.isfinite(zbuf)
-    img[hit] = cbuf[hit]; del cbuf
+    HY, HX = np.nonzero(hit)
+    tints_a = np.array(tints, np.float32); seeds_a = np.array(seeds, np.float32)
+    side = np.array([232, 176, 102], np.float32)
+    for c0 in range(0, len(HY), 300_000):          # освещение кусками — меньше памяти
+        yy_, xx_ = HY[c0:c0 + 300_000], HX[c0:c0 + 300_000]
+        ti = tri_id[yy_, xx_]; w0 = wa[yy_, xx_][:, None]; w1 = wb[yy_, xx_][:, None]; w2 = 1 - w0 - w1
+        n = w0 * TN[ti, 0] + w1 * TN[ti, 1] + w2 * TN[ti, 2]
+        u = (w0 * TU[ti, 0:1] + w1 * TU[ti, 1:2] + w2 * TU[ti, 2:3])[:, 0]
+        cr = (w0 * TC[ti, 0:1] + w1 * TC[ti, 1:2] + w2 * TC[ti, 2:3])[:, 0]
+        mid = TM[ti]
+        tint = tints_a[mid]; seed = seeds_a[mid]
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
+        light = .74 + .08 * n[:, 1] + .46 * np.clip(n @ sun, 0, 1) + .1 * np.clip(n @ fill, 0, 1)
+        grain = 1 + .055 * np.sin(u * math.tau * 9 + seed) + .035 * np.sin(u * math.tau * 23 + seed * 2.3) + .02 * np.sin(u * math.tau * 51 + seed)
+        col = side[None] * (grain * tint)[:, None]
+        rad = np.clip(cr - .0001, 0, 1)
+        rings = 1 - .11 * (np.sin(rad * 48 + seed) > .55) - .05 * np.sin(rad * 17 + seed)
+        capcol = np.where((rad > .9)[:, None], np.array([150, 102, 56], np.float32)[None], np.array([238, 205, 148], np.float32)[None] * rings[:, None])
+        col = np.where((cr > 0)[:, None], capcol, col) * light[:, None]
+        gray = col.mean(1, keepdims=True); col = gray + (col - gray) * 1.12   # тёплая сосна, как на фото
+        img[yy_, xx_] = np.clip(col, 0, 255).astype(np.uint8)
+    del tri_id, wa, wb, HY, HX
     # тонкий контур по перепадам глубины — брёвна читаются чётче
     zf = np.where(hit, zbuf, zbuf[hit].max() * 1.5 if hit.any() else 0).astype(np.float32); del zbuf
     edge = np.zeros(zf.shape, bool)
@@ -398,7 +428,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
         d.text((width * .035, height * .035 + tf.size * 1.35), sub, font=sf, fill=(122, 110, 93))
         brand = 'ГРОМОВ ЛЕС · 3D-модель сруба'
         d.text((width - width * .035 - d.textlength(brand, font=sf), height - height * .035 - sf.size), brand, font=sf, fill=(176, 122, 60))
-    out = io.BytesIO(); im.save(out, 'PNG', optimize=True)
+    out = io.BytesIO(); im.save(out, 'PNG', compress_level=6)
     return out.getvalue()
 
 
