@@ -281,6 +281,27 @@
   }
 })();
 
+// пиломатериалы: части «крыша / пол / потолок» и итог (КП и договор)
+window.lumberHtml = function (R) {
+  var f = function (x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); };
+  var m = function (n) { return f(Math.round(n)) + ' ₽'; };
+  var parts = (R.groups || []).map(function (g) {
+    var t = g.name + ' ' + f(g.m3, 2) + ' м³' + (g.own ? ' (своё)' : '');
+    return g.on ? t : '<s>' + t + '</s>';
+  }).join(' · ');
+  var none = (R.groups || []).every(function (g) { return !g.on; });
+  if (R.lumber_own) return (parts ? parts + '<br>' : '') + 'Сумма указана вручную: <b>' + m(R.lumber_cost) + '</b>';
+  if (none && !/вручную/.test(R.m3_src)) return parts + '<br>Ничего не выбрано — отметьте, что считать.';
+  return (parts ? parts + '<br>' : '') + '<b>' + f(R.m3, 2) + ' м³</b> (' + R.m3_src + ') × ' + f(R.lumber_price) + ' ₽ = <b>' + m(R.lumber_cost) + '</b>';
+};
+// галочки частей пиломатериалов → скрытое поле lumber_parts
+document.addEventListener('change', function (e) {
+  if (!e.target.classList || !e.target.classList.contains('lp')) return;
+  var row = e.target.closest('.lp-row'), h = row.querySelector('input[type=hidden]');
+  var on = [].map.call(row.querySelectorAll('.lp:checked'), function (x) { return x.value; });
+  h.value = on.length ? on.join(',') : 'none';
+}, true);
+
 // ---------------------------------------------------------------- КП: калькулятор для сотрудников
 (function () {
   var form = document.getElementById('kp-form');
@@ -291,7 +312,8 @@
   var rows = (init.items || []).map(function (r) { return {label: r[0], amount: r[1], on: true, custom: !!r[2]}; });
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
                 'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
-                'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum'];
+                'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
+                'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
@@ -303,8 +325,7 @@
         '<br><span>скат — от края свеса до конька (конёк ' + fnum(R.ridge, 2) + ' м, свес ' + fnum(R.over, 2) + ' м); длина — по коньку со свесами</span>';
     rr.innerHTML = area + '<br>' + (R.roof_own ? 'Сумма указана вручную: <b>' + fmt(R.roof_cost) + '</b>'
       : fnum(R.area, 2) + ' м² × ' + fnum(R.rate) + ' ₽ = <b>' + fmt(R.roof_cost) + '</b>');
-    rl.innerHTML = (R.lumber_own ? 'Сумма указана вручную: <b>' + fmt(R.lumber_cost) + '</b>'
-      : '<b>' + fnum(R.m3, 2) + ' м³</b> (' + esc(R.m3_src) + ') × ' + fnum(R.lumber_price) + ' ₽ = <b>' + fmt(R.lumber_cost) + '</b>');
+    rl.innerHTML = lumberHtml(R);
     rr.classList.remove('muted'); rl.classList.remove('muted');
     var changed = false;
     rows.forEach(function (r) {

@@ -98,11 +98,13 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 {_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}{_num('roof_rate', p.get('roof_rate', ''), 'Цена работ, ₽/м²', '50', '1800')}
 {_num('roof_area', p.get('roof_area', ''), 'Своя площадь крыши, м²', '0.1', 'по расчёту')}{_num('roof_sum', p.get('roof_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
 <div class="row"><button type="button" class="chip" data-toggle="own-roof">✎ Свои значения</button><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button></div></div>
-<div class="rb"><div class="rb-h"><b>Пиломатериалы · крыша, полы, потолки</b><b class="num" id="lumber-sum">—</b></div>
+<div class="rb"><div class="rb-h"><b>Пиломатериалы · крыша, пол, потолок</b><b class="num" id="lumber-sum">—</b></div>
+{lumber_parts_html(p.get('lumber_parts', ''))}
 <div id="roof-l" class="rb-calc muted small">Появится после расчёта…</div>
-<div id="own-lumber" class="fields own"{'' if any(p.get(k) for k in ('lumber_m3', 'lumber_price', 'lumber_sum')) else ' hidden'}>
-{_num('lumber_m3', p.get('lumber_m3', ''), 'Свой объём, м³', '0.01', 'по таблице')}{_num('lumber_price', p.get('lumber_price', ''), 'Цена, ₽/м³', '500', '17500')}
-{_num('lumber_sum', p.get('lumber_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
+<div id="own-lumber" class="fields own"{'' if any(p.get(k) for k in ('lumber_m3', 'lumber_price', 'lumber_sum', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling')) else ' hidden'}>
+{_num('lumber_m3_roof', p.get('lumber_m3_roof', ''), 'Крыша, м³', '0.01', 'по таблице')}{_num('lumber_m3_floor', p.get('lumber_m3_floor', ''), 'Пол, м³', '0.01', 'по таблице')}
+{_num('lumber_m3_ceiling', p.get('lumber_m3_ceiling', ''), 'Потолок, м³', '0.01', 'по таблице')}{_num('lumber_m3', p.get('lumber_m3', ''), 'Свой общий объём, м³', '0.01', 'сумма частей')}
+{_num('lumber_price', p.get('lumber_price', ''), 'Цена, ₽/м³', '500', '17500')}{_num('lumber_sum', p.get('lumber_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
 <div class="row"><button type="button" class="chip" data-toggle="own-lumber">✎ Свои значения</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div></div>
 <p class="muted small">«В КП» добавляет строку в позиции (клиент увидит только название и сумму); при изменении размеров или своих значений сумма обновится. Пустое поле — по расчёту. Веранда и выносы в крышу не входят.</p>
 </div></section>
@@ -110,6 +112,16 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 </div></div></form>
 <script id="kp-init" type="application/json">{init}</script>'''
     return page('КП', body, active='kp', csrf=csrf, user=me, **kw)
+
+
+def lumber_parts_html(v, name='lumber_parts'):
+    """Галочки «что считаем» для пиломатериалов: крыша / пол / потолок (+ скрытое поле lumber_parts)."""
+    v = str(v or '').strip()
+    on = {'roof', 'floor', 'ceiling'} if v in ('', 'all') else set(v.split(','))
+    val = ','.join(k for k in ('roof', 'floor', 'ceiling') if k in on) or 'none'
+    boxes = ''.join(f'<label class="check-row"><input type="checkbox" class="lp" value="{k}"{" checked" if k in on else ""}> {t}</label>'
+                    for k, t in (('roof', 'Крыша'), ('floor', 'Пол'), ('ceiling', 'Потолок')))
+    return f'<div class="lp-row">{boxes}<input type="hidden" name="{name}" value="{val}"></div>'
 
 
 def _model_block(model_q):

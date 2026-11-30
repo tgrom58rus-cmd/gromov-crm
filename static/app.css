@@ -354,8 +354,11 @@ li.warn{margin-bottom:8px}
 .kp-text textarea{width:100%;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px;border:1px solid #d9cfba;border-radius:10px;background:#fffdf8;resize:vertical;box-sizing:border-box}
 .kp-text .row{margin-top:10px}
 
-.kp-roof .rb{border:1px solid #e4dccb;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fffdf8}
-.kp-roof .rb-h{display:flex;justify-content:space-between;gap:10px;margin-bottom:6px}
-.kp-roof .rb-calc{margin:6px 0 8px;line-height:1.5}
-.kp-roof .rb-calc span{color:#8a8170}
-.kp-roof .own{margin-top:6px}
+.kp-roof .rb,.ct .rb{border:1px solid #e4dccb;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fffdf8}
+.kp-roof .rb-h,.ct .rb-h{display:flex;justify-content:space-between;gap:10px;margin-bottom:6px}
+.kp-roof .rb-calc,.ct .rb-calc{margin:6px 0 8px;line-height:1.5}
+.kp-roof .rb-calc span,.ct .rb-calc span{color:#8a8170}
+.kp-roof .own,.ct .own{margin-top:6px}
+.lp-row{display:flex;flex-wrap:wrap;gap:6px 16px;margin:2px 0 4px}.rb-calc s{color:#a39a88}
+
+.ct .tbl input.ct-item{width:110px;text-align:right;padding:4px 6px}

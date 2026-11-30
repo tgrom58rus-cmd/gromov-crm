@@ -11,7 +11,9 @@
 - доска пола 40 мм и потолка 25 мм: L × W на каждый этаж;
 - пиломатериалы = м³ × 17 500 ₽/м³; м³ — ПО ТАБЛИЦЕ ВЛАДЕЛЬЦА (LUMBER_TABLE, крыша + полы + потолки),
   нет размера в таблице — по площади между строками; 2 этажа — объём × 2; можно указать м³ вручную.
-  Поштучная раскладка (стропила, обрешётка, балки, доска) оставлена только для справки и в сумму не входит.
+- объём по таблице делится на части «крыша / пол / потолок» пропорционально поштучной раскладке
+  (крыша — стропила и обрешётка; пол — балки пола (и перекрытия) и доска пола; потолок — балки и доска потолка).
+  Любую часть можно выключить или задать ей свой объём; все части включены — итог равен таблице.
 """
 import math
 
@@ -48,6 +50,18 @@ def _m(x):
     return format(x, 'g').replace('.', ',')
 
 
+GROUPS = (('roof', 'крыша'), ('floor', 'пол'), ('ceiling', 'потолок'))
+
+
+def _parts(v):
+    """Какие части пиломатериалов считаем; пусто/нет параметра — все (старые КП)."""
+    if v is None or str(v).strip() in ('', 'all'):
+        return {k for k, _ in GROUPS}
+    if str(v).strip() == 'none':
+        return set()
+    return {x for x in str(v).split(',') if x in {k for k, _ in GROUPS}}
+
+
 PARTS = (('rafters', 'Стропила 50×150'), ('battens', 'Обрешётка 25×100'), ('beams', 'Балки 100×150'),
          ('floor', 'Доска пола 40 мм'), ('ceiling', 'Доска потолка 25 мм'))
 
@@ -78,7 +92,7 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
     half = W / 2
     slope = math.hypot(half, h) * ((half + over) / half)
     length = L + 2 * over
-    area = 2 * slope * length
+    area = round(2 * slope * length, 2)   # площадь до сотых — сумма = «площадь × ставка» ровно как в тексте
     pairs = _ceil(L / .6) + 1
     rows = _ceil(slope / .35) + 1
     beams = _ceil(L / .6) + 1
@@ -101,22 +115,48 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
     }
     parts = [{'key': k, 'name': n, 'm3': round(vol[k], 3), 'how': how[k], 'on': k not in off} for k, n in PARTS]
     own_area, own_roof, own_lumber = _f(p.get('roof_area'), 0), _f(p.get('roof_sum'), 0), _f(p.get('lumber_sum'), 0)
+    total, src = lumber_m3(L, W)
+    if floors == 2:   # второй этаж считаем как первый (решение владельца 30.11)
+        total, src = round(total * 2, 2), src + ' × 2 этажа'
+    # части: крыша / пол / потолок — доли по поштучной раскладке
+    bl = vol['beams'] / levels
+    piece = {'roof': vol['rafters'] + vol['battens'], 'floor': bl * floors + vol['floor'], 'ceiling': bl + vol['ceiling']}
+    ps = sum(piece.values()) or 1
+    on_set = _parts(p.get('lumber_parts'))
+    groups = []
+    for k, n in GROUPS:
+        own = _f(p.get('lumber_m3_' + k), 0)
+        groups.append({'key': k, 'name': n, 'on': k in on_set, 'own': bool(own),
+                       'm3': round(own or total * piece[k] / ps, 2)})
+    m3 = round(sum(g['m3'] for g in groups if g['on']), 2)
+    if all(g['on'] and not g['own'] for g in groups):
+        m3 = total
+    elif any(g['own'] for g in groups if g['on']):
+        src = 'по частям, есть свои значения'
+    else:
+        src = 'по частям из таблицы'
     manual = _f(p.get('lumber_m3'), 0)
     if manual:
         m3, src = manual, 'указано вручную'
-    else:
-        m3, src = lumber_m3(L, W)
-        if floors == 2:   # второй этаж считаем как первый (решение владельца 30.11)
-            m3, src = round(m3 * 2, 2), src + ' × 2 этажа'
+    names = [g['name'] for g in groups if g['on']]
     return {
         'ridge': round(h, 2), 'over': over, 'rate': int(rate), 'lumber_price': int(m3p),
         'slope': round(slope, 2), 'length': round(length, 2), 'calc_area': round(area, 2),
         'area': round(own_area or area, 2), 'area_own': bool(own_area),
         'roof_cost': int(own_roof or round((own_area or area) * rate)), 'roof_own': bool(own_roof),
-        'parts': parts, 'm3': round(m3, 2), 'm3_src': src,
-        'lumber_cost': int(own_lumber or round(m3 * m3p)), 'lumber_own': bool(own_lumber),
-        'lumber_desc': 'для крыши, полов и потолков — ' + _m(round(m3, 2)) + ' м³',
+        'parts': parts, 'groups': groups, 'm3_total': total, 'm3': round(m3, 2), 'm3_src': src,
+        'lumber_cost': int(own_lumber or round(m3 * m3p)) if (names or manual or own_lumber) else 0,
+        'lumber_own': bool(own_lumber),
+        'lumber_desc': lumber_desc(names, m3),
     }
+
+
+def lumber_desc(names, m3):
+    """«для крыши, пола и потолка — 6,2 м³» (строка для договора)."""
+    gen = {'крыша': 'крыши', 'пол': 'пола', 'потолок': 'потолка'}
+    w = [gen.get(n, n) for n in names]
+    who = (', '.join(w[:-1]) + ' и ' + w[-1]) if len(w) > 1 else (w[0] if w else '')
+    return ('для ' + who + ' — ' if who else '') + _m(round(m3, 2)) + ' м³'
 
 
 def from_params(params):

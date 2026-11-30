@@ -402,7 +402,25 @@ async def kp_calc(request):
     mq = render3d.to_query(render3d.from_result(r))
     roof = roofcalc.calc(r['L'], r['W'], r.get('floors', 1), r.get('ridge') or 0, p)
     return web.json_response({'ok': True, 'roof': roof, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r),
-                              'model_q': mq, 'model_url': render3d.site_url() + '/model?' + mq})
+                              'model_q': mq, 'model_url': render3d.pretty_url(render3d.site_url() + '/model?' + mq)})
+
+
+RC_KEYS = ('L', 'W', 'floors', 'ridge', 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'lumber_parts',
+           'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling', 'lumber_m3', 'lumber_price', 'lumber_sum')
+
+
+async def roof_calc_api(request):
+    # кровельные работы и пиломатериалы для формы договора (та же методика, что в КП) — только для сотрудников
+    from kp import roofcalc
+    q = {k: request.query.get(k, '') for k in RC_KEYS}
+    L, W = roofcalc._f(q['L'], 0), roofcalc._f(q['W'], 0)
+    if not (L >= 1 and W >= 1):
+        return web.json_response({'ok': False, 'error': 'Нет размеров сруба — откройте «Свои значения» и укажите длину и ширину.'})
+    try:
+        roof = roofcalc.calc(L, W, 2 if q['floors'] == '2' else 1, roofcalc._f(q['ridge'], 0), q)
+    except (ValueError, ZeroDivisionError):
+        return web.json_response({'ok': False, 'error': 'Проверьте значения'})
+    return web.json_response({'ok': True, 'roof': roof})
 
 
 async def kp_model_png(request):
@@ -582,6 +600,11 @@ async def contract_new(request):
                             'desc': rc['lumber_desc'] if rc else ''}]
     if not cl:
         raise web.HTTPNotFound(text='Клиент не найден')
+    if r:
+        v['_geo'] = {'L': r.get('L'), 'W': r.get('W'), 'floors': r.get('floors', 1), 'ridge': r.get('ridge') or 0}
+    if not ct:   # свои значения крыши и пиломатериалов из КП
+        pp = (pl or {}).get('params') or {}
+        v['rc'] = {k: str(pp.get(k) or '') for k in RC_KEYS if k not in ('L', 'W', 'floors', 'ridge')}
     if q is None:
         q = {'id': ct['quote_id'] if ct else '', 'number': ''}
     obj_line = _kp_service().object_line(r) if r else ''
@@ -609,12 +632,30 @@ async def contract_make(request):
             back(f'/c/{cid}', 'КП не найдено')
         pl, _, its = _quote_for(q)
         params, items = (pl or {}).get('params'), [[l, a] for l, a in (its or [])]
+    # суммы позиций КП можно поправить в форме договора
+    labels, amounts = d.getall('item_label', []), d.getall('item_amount', [])
+    if items and len(labels) == len(amounts) == len(items):
+        items = [[str(l), to_int(a)] for (l, _), a in zip(items, amounts)]
     data = {k: str(d.get(k, '')).strip()[:400] for k in CT_FIELDS}
+    data['rc'] = {k: str(d.get('rc_' + k, '')).strip()[:40] for k in RC_KEYS}
     data['assembly'] = '1' if d.get('assembly') else ''
     data['roof'] = '1' if d.get('roof') else ''
     for k in ('price', 'advance', 'delivery_cost', 'roof_price', 'srub_cost'):
         data[k] = str(to_int(d.get(k)))
     data['srub_cost'] = str(K.srub_cost(items or []))
+    # площадь крыши и ставка — в текст договора (п. 5.1), если цена кровельных работ = площадь × ставка
+    data['roof_area'] = data['roof_rate'] = ''
+    if data['roof']:
+        from kp import roofcalc
+        rq = data['rc']
+        L, W = roofcalc._f(rq.get('L'), 0), roofcalc._f(rq.get('W'), 0)
+        if L >= 1 and W >= 1:
+            try:
+                R = roofcalc.calc(L, W, 2 if rq.get('floors') == '2' else 1, roofcalc._f(rq.get('ridge'), 0), rq)
+                if R['rate'] and abs(round(R['area'] * R['rate']) - to_int(data['roof_price'])) <= 1 and not R['roof_own']:
+                    data['roof_area'], data['roof_rate'] = str(R['area']), str(R['rate'])
+            except (ValueError, ZeroDivisionError, KeyError):
+                pass
     data['extras'] = [{'kind': k, 'name': n.strip()[:200], 'desc': ds.strip()[:400], 'price': to_int(pr)}
                       for k, n, ds, pr in zip(d.getall('extra_kind', []), d.getall('extra_name', []),
                                               d.getall('extra_desc', []), d.getall('extra_price', [])) if n.strip()]
@@ -818,7 +859,7 @@ def make_app():
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
     r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
-    r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
+    r.add_get('/roofcalc', roof_calc_api); r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
     r.add_get('/contract/{id:\\d+}', contract_view); r.add_get('/contract/{id:\\d+}.docx', contract_docx)
     r.add_get('/contract/{id:\\d+}/act/{kind}.docx', contract_act)
     r.add_post('/api/lead', api_lead); r.add_get('/health', health)

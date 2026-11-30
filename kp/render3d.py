@@ -126,7 +126,7 @@ def build_logs(S):
             if oh and i == n - 1:
                 x1 = A / 2 + max(e, S['ol'] / 2)
             if full and i in (0, n - 1):
-                x1 = A / 2 + vl + e
+                x1 = A / 2 + vl + (rel if i == n - 1 else e)
             if flat and i == 0:
                 add(x1 - x0, 1.06, 'x', (x0 + x1) / 2, r * .8, z, 'crown', i)
             else:
@@ -167,10 +167,11 @@ def build_logs(S):
         xf = A / 2 + vl
         if not full:
             for z in (-vw / 2, vw / 2):
-                for i in (0, n - 1):
-                    add(vl + e + r, 1, 'x', A / 2 - r + (vl + e + r) / 2, yL(i), z, 'ver', i)
+                for i in (0, n - 1):   # верхние брёвна веранды — тоже выпуск под стропила
+                    o = rel if i == n - 1 else e
+                    add(vl + o + r, 1, 'x', A / 2 - r + (vl + o + r) / 2, yL(i), z, 'ver', i)
         for i in (0, n - 1):
-            add(vw + 2 * e, 1, 'z', xf, yS(i), 0, 'ver', i)
+            add(vw + 2 * (rel if i == n - 1 else e), 1, 'z', xf, yS(i), 0, 'ver', i)
         for z in (-vw / 2, vw / 2):
             add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
     info = dict(A=A, B=B, top=top, emax=emax, extX=extX, r=r, dmin=dmin, dmax=dmax, rmin=p * .58)
