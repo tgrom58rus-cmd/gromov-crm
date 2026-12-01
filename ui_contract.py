@@ -244,6 +244,7 @@ JS = r'''
   function srub(){return items().reduce(function(s,i){return s+((DL.test(i[0])||ASM.test(i[0]))?0:i[1]);},0);}
   function later(){
     var l=0; if(f.assembly.checked) items().forEach(function(i){ if(ASM.test(i[0])) l+=i[1]; });
+    if(f.assembly.checked) rows.querySelectorAll('.ex-row').forEach(function(r){ if(/^(crane|insul)$/.test(r.querySelector('[name=extra_kind]').value)) l+=n(r.querySelector('[name=extra_price]').value); });   // кран и утеплитель — вместе со сборкой
     if(f.roof.checked) l+=n(rp.value); return l;
   }
   function total(){
@@ -308,7 +309,7 @@ JS = r'''
     h+='<div class="ct-sum-h">Оплата:</div><table class="ct-sum">'
       +row('Аванс (п. 2.2)',fmt(A),A!==aa?'свой · 30 % было бы '+fmt(aa)+rst('adv','вернуть 30 %'):'30 % от: '+names+' ('+fmt(advBase())+')')
       +row('Остаток после получения сруба (п. 2.3)',fmt(before),'цена − аванс'+(L?' − оплата после работ':''))
-      +(L?row('По факту выполнения работ (п. 2.4)',fmt(L),[f.assembly.checked&&asmEl?'сборка':'',f.roof.checked?'кровельные работы':''].filter(Boolean).join(', ')+' — по актам'):'')
+      +(L?row('По факту выполнения работ (п. 2.4)',fmt(L),[f.assembly.checked&&asmEl?'сборка':'',f.assembly.checked&&[].some.call(rows.querySelectorAll('[name=extra_kind]'),function(k){return /^(crane|insul)$/.test(k.value);})?'кран / утеплитель':'',f.roof.checked?'кровельные работы':''].filter(Boolean).join(', ')+' — по актам'):'')
       +'</table>';
     if(!advItems().length&&!adv.dataset.manual) h+='<p class="warn">Не выбрано ни одной позиции «в аванс» — отметьте галочки в таблице или впишите аванс сами.</p>';
     if(diff<0) h+='<p class="warn">Цена меньше суммы позиций на '+fmt(-diff)+' — в п. 2.1 будет строка «Скидка — '+fmt(-diff)+'».</p>';

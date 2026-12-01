@@ -267,9 +267,13 @@ def clauses(d):
             'от них отличаться.')]
     out = [('1. Предмет договора', _num(1, s1))]
 
-    later = []
+    later, at_asm = [], []   # at_asm — то, что оплачивается в день окончания сборки
     if asm and d['assembly_cost']:
-        later.append(f"сборку — {money(d['assembly_cost'])}")
+        at_asm.append(f"сборку — {money(d['assembly_cost'])}")
+    if d['asm_extra_cost']:
+        at_asm.append(f"{d['asm_extra_names']} (п. 1.3) — {money(d['asm_extra_cost'])}")
+    if at_asm:
+        later.append(', а также '.join(at_asm))
     if roof and d['roof_price']:
         later.append(f"кровельные работы — {money(d['roof_price'])}")
     dl_no = '2.6' if later else '2.5'   # номер пункта о доставке (идёт после п. об оплате)
@@ -286,9 +290,15 @@ def clauses(d):
           ', при подписании акта приёмки Сруба (п. 6.1).' +
           (' До этой оплаты Исполнитель вправе не начинать сборку, срок сборки сдвигается на время задержки.' if asm else '')]
     if later:
-        what = ('этих работ' if len(later) > 1 else 'сборки' if asm and d['assembly_cost'] else 'кровельных работ')
-        s2.append('Заказчик оплачивает ' + ' и '.join(later) + f' по факту выполнения: в день окончания {what}, при '
-                  'подписании ' + ('соответствующего акта' if len(later) > 1 else 'акта') + ' (п. 6.3).')
+        acts_w = 'актов' if d['asm_extra_cost'] else 'акта'
+        if len(later) > 1:
+            s2.append('Заказчик оплачивает по факту выполнения, при подписании соответствующих актов (п. 6.3):')
+            s2.append(f'   а) {later[0]} — в день окончания сборки;')
+            s2.append(f'   б) {later[1]} — в день окончания кровельных работ.')
+        else:
+            what = 'сборки' if at_asm else 'кровельных работ'
+            s2.append(f'Заказчик оплачивает {later[0]} по факту выполнения: в день окончания {what}, при подписании '
+                      f'{acts_w} (п. 6.3).')
     s2.append('\x00PAY')
     s2.append('Оплата — на расчётный счёт Исполнителя или наличными; оплата считается произведённой в день поступления '
               'денег Исполнителю. Право собственности на Сруб переходит к Заказчику после оплаты по п. 2.3.')
@@ -854,6 +864,10 @@ EXTRA_KINDS = {
 }
 
 
+# доп. позиции, которые оплачиваются вместе со сборкой (по факту): вид → подпись в графике платежей
+ASM_EXTRA_KINDS = {'crane': 'Кран', 'insul': 'Утеплитель'}
+
+
 def _int(v):
     try:
         return int(round(float(str(v or 0).replace(' ', '').replace('\u00a0', '').replace('₽', '').replace(',', '.') or 0)))
@@ -987,7 +1001,13 @@ def prepare(data, items=None):
     d['extras'] = extras_of(data)
     d['raw'] = data
     d['assembly_cost'] = sum(int(x) for l, x in (items or []) if str(l).startswith('Сборка')) if d['assembly'] else 0
-    d['before'] = max(0, d['price'] - d['advance'] - d['assembly_cost'] - (d['roof_price'] if d['roof'] else 0))
+    # кран и межвенцовый утеплитель нужны на сборке — оплачиваются вместе со сборкой, по факту
+    ax = [x for x in d['extras'] if x['kind'] in ASM_EXTRA_KINDS and x['price']] if d['assembly'] else []
+    d['asm_extra_cost'] = sum(x['price'] for x in ax)
+    d['asm_extra_names'] = ', '.join(x['name'][:1].lower() + x['name'][1:] for x in ax)
+    d['asm_extra_label'] = ' и '.join(ASM_EXTRA_KINDS[k] for k in ASM_EXTRA_KINDS if any(x['kind'] == k for x in ax)).capitalize()
+    d['before'] = max(0, d['price'] - d['advance'] - d['assembly_cost'] - d['asm_extra_cost']
+                      - (d['roof_price'] if d['roof'] else 0))
     rows = []
     for label, amount in (items or []):
         if not amount:
@@ -1005,10 +1025,12 @@ def prepare(data, items=None):
     d['price_parts'] = '; '.join(f'{l[:1].lower() + l[1:]} — {rub(abs(a) if l.startswith("Скидка") else a)}' for l, a in rows)
     # график платежей (сводно по пп. 2.2–2.4)
     pay = [('Аванс', 'в течение 3 банковских дней с даты подписания Договора (п. 2.2)', d['advance']),
-           ('Остаток' + (' (кроме сумм по п. 2.4)' if d['assembly_cost'] or (d['roof'] and d['roof_price']) else ''),
+           ('Остаток' + (' (кроме сумм по п. 2.4)' if d['assembly_cost'] or d['asm_extra_cost'] or (d['roof'] and d['roof_price']) else ''),
             'после получения Сруба, при подписании акта приёмки Сруба (п. 2.3)', d['before'])]
     if d['assembly_cost']:
         pay.append(('Сборка', 'по факту: в день окончания сборки, при подписании акта сборки (п. 2.4)', d['assembly_cost']))
+    if d['asm_extra_cost']:
+        pay.append((d['asm_extra_label'], 'по факту: в день окончания сборки (п. 2.4)', d['asm_extra_cost']))
     if d['roof'] and d['roof_price']:
         pay.append(('Кровельные работы', 'по факту: в день окончания работ, при подписании акта кровельных работ (п. 2.4)', d['roof_price']))
     d['pay_rows'] = pay
@@ -1137,7 +1159,8 @@ def pay_schedule(data, items=None):
     keys = {'Аванс': 'advance', 'Сборка': 'assembly', 'Кровельные работы': 'roof'}
     out = []
     for label, when, amount in d['pay_rows']:
-        k = keys.get(label, 'rest' if label.startswith('Остаток') else label)
+        k = keys.get(label, 'rest' if label.startswith('Остаток') else
+                     'asm_extras' if label.startswith(('Кран', 'Утеплитель')) else label)
         out.append((k, 'Остаток' if k == 'rest' else label, when, int(amount or 0)))
     return out
 
