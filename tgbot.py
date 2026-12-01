@@ -13,10 +13,12 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+import avito_mail
 import db
 
 log = logging.getLogger('crm.tg')
 dp = Dispatcher()
+_APP = {}            # ссылка на aiohttp-приложение (для статуса почты Авито в /avito)
 DIGEST_HOUR = 9      # утренний список задач, МСК
 BACKUP_HOUR = 21     # резервная копия базы админам, МСК
 
@@ -168,10 +170,149 @@ async def strip(cb, note):
         pass
 
 
+# ---------------------------------------------------------------- Авито через почту
+AVITO_TICK = 60          # как часто проверять почту, сек
+AVITO_ALERT_EVERY = 6 * 3600
+
+
+def _avito_text(m, cl=None):
+    who = ' · '.join(html.escape(x) for x in (m.get('sender'), m.get('item') and f'«{m["item"]}»') if x)
+    lines = ['💬 <b>Новое сообщение на Авито</b>' + (f'\n{who}' if who else '')]
+    if m.get('text'):
+        lines.append('<blockquote>' + html.escape(m['text'][:700]) + '</blockquote>')
+    elif m.get('subject'):
+        lines.append(html.escape(m['subject']))
+    if cl:
+        lines.append(f'Клиент уже в CRM: {client_line(cl)}')
+    return '\n'.join(lines)
+
+
+def _avito_note(m):
+    head = ' · '.join(x for x in (m.get('sender'), m.get('item') and f'«{m["item"]}»') if x)
+    return '\n'.join(x for x in ('Сообщение с Авито (почта)' + (f' · {head}' if head else ''), m.get('text') or m.get('subject') or '') if x)
+
+
+async def avito_notify(bot, m):
+    """Одно письмо → сотрудникам. Если чат уже привязан к клиенту — сообщение сразу ложится в его историю."""
+    link = m.get('link') or avito_mail.INBOX_URL
+    cl = db.find_by_avito(avito_mail.chat_key(link)) if avito_mail.chat_key(link) else None
+    if cl:
+        db.add_avito_lead(cl['id'], None, _avito_note(m), False)
+    n = int(db.meta_get('am_seq', '0')) + 1
+    db.meta_set('am_seq', n)
+    db.meta_set(f'am:{n}', json.dumps(m, ensure_ascii=False))
+    db.meta_set('avito_last', json.dumps({'t': db.now(), 'subject': m.get('subject', '')}, ensure_ascii=False))
+    rows = [[('💬 Открыть чат на Авито', link)]]
+    rows.append([('Открыть клиента в CRM', url(f'/c/{cl["id"]}'))] if cl else [('➕ Добавить в CRM', f'am:{n}')])
+    owner = db.user(cl['owner_id']) if cl and cl['owner_id'] else None
+    targets = [owner] if owner and owner['tg_chat'] else db.tg_users()
+    for u in targets:
+        await send(bot, u['tg_chat'], _avito_text(m, cl), kb(rows))
+
+
+async def _avito_admins(bot, text):
+    for u in db.tg_users():
+        if u['role'] == 'admin':
+            await send(bot, u['tg_chat'], text)
+
+
+async def avito_loop(app):
+    bot = app['bot']
+    st = app['avito_mail'] = {'status': 'off'}
+    await asyncio.sleep(10)
+    while True:
+        cfg = avito_mail.config()
+        if not cfg:
+            st.update(status='off')
+        else:
+            try:
+                state = json.loads(db.meta_get('am_state', '{}') or '{}')
+                if state.get('_user') != cfg[0]:
+                    state = {'_user': cfg[0]}           # сменили ящик — начинаем с текущего места, без старых писем
+                found = await asyncio.to_thread(avito_mail.fetch_new, state)
+                db.meta_set('am_state', json.dumps(state))
+                seen = json.loads(db.meta_get('am_seen', '[]') or '[]')
+                for m in found:
+                    if m.get('msgid') and m['msgid'] in seen:
+                        continue
+                    seen = (seen + [m['msgid']])[-300:] if m.get('msgid') else seen
+                    await avito_notify(bot, m)
+                db.meta_set('am_seen', json.dumps(seen))
+                if st.get('status') != 'ok' and db.meta_get('am_ok_user') != cfg[0]:
+                    db.meta_set('am_ok_user', cfg[0])
+                    await _avito_admins(bot, f'✅ Почта Авито подключена: {html.escape(cfg[0])}\n'
+                                             'Новые сообщения с Авито будут приходить сюда в течение 1–2 минут.')
+                st.update(status='ok', checked=db.now(), error='')
+            except Exception as e:
+                err = str(e)[:200] or e.__class__.__name__
+                log.warning('Avito mail check failed: %s', err)
+                st.update(status='error', error=err, failed=db.now())
+                if db.now() - float(db.meta_get('am_alert', '0') or 0) > AVITO_ALERT_EVERY:
+                    db.meta_set('am_alert', db.now())
+                    hint = ('Похоже, неверный пароль. Нужен именно «пароль приложения» для почты, а не обычный пароль, '
+                            'и в настройках ящика должен быть включён доступ по IMAP.') if 'auth' in err.lower() or 'login' in err.lower() or 'credentials' in err.lower() else ''
+                    await _avito_admins(bot, f'⚠️ Не получается проверить почту Авито ({html.escape(cfg[0])}).\n{hint}\n<i>{html.escape(err)}</i>')
+        await asyncio.sleep(AVITO_TICK)
+
+
+@dp.callback_query(F.data.startswith('am:'))
+async def avito_add(cb: CallbackQuery):
+    u = await staff(cb)
+    if not u:
+        return
+    n = cb.data.split(':')[1]
+    raw = db.meta_get(f'am:{n}')
+    if not raw:
+        return await cb.answer('Сообщение не найдено', show_alert=True)
+    m = json.loads(raw)
+    link = avito_mail.chat_key(m.get('link'))
+    cl = db.find_by_avito(link) if link else None
+    if cl:
+        db.add_avito_lead(cl['id'], u['id'], _avito_note(m), False)
+        cid, note = cl['id'], f'Уже был в CRM: {cl["name"]}'
+    else:
+        name = m.get('sender') or 'Клиент с Авито'
+        cid = db.create_client(name, '', 'avito', u['id'], u['id'], '', m.get('item', ''), '')
+        if link:
+            db.update_client(cid, u['id'], avito_link=link)
+        db.add_avito_lead(cid, u['id'], _avito_note(m), True)
+        db.meta_set('last_lead', db.now())
+        note = f'➕ Добавлен в CRM · {u["name"]}'
+    db.meta_set(f'am:{n}', '')
+    await cb.answer('Готово')
+    try:
+        await cb.message.edit_text(cb.message.html_text + f'\n\n<i>{html.escape(note)}</i>', parse_mode='HTML', disable_web_page_preview=True,
+                                   reply_markup=kb([[('💬 Открыть чат на Авито', m.get('link') or avito_mail.INBOX_URL)],
+                                                    [('Открыть клиента в CRM', url(f'/c/{cid}'))]]))
+    except Exception:
+        pass
+    for o in db.tg_users():
+        if o['id'] != u['id']:
+            await send(cb.bot, o['tg_chat'], f'✋ {html.escape(u["name"])} взял сообщение с Авито' + (f' ({html.escape(m["sender"])})' if m.get('sender') else ''))
+
+
+@dp.message(Command('avito'))
+async def avito_cmd(message: Message):
+    if not db.user_by_chat(message.chat.id):
+        return await message.answer('Сначала подключите Telegram в CRM → «Настройки».')
+    cfg = avito_mail.config()
+    st = _APP.get('avito_mail') or {}
+    if not cfg:
+        text = ('Почта Авито не подключена.\nВ Amvera → проект gromov-crm → «Переменные» добавьте секреты '
+                '<b>AVITO_MAIL</b> (адрес ящика) и <b>AVITO_MAIL_PASSWORD</b> (пароль приложения) и перезапустите проект.')
+    elif st.get('status') == 'ok':
+        last = json.loads(db.meta_get('avito_last', 'null') or 'null')
+        text = (f'✅ Почта Авито работает: {html.escape(cfg[0])}\nПроверка — раз в минуту.'
+                + (f'\nПоследнее сообщение: {db.fmt_dt(last["t"])}' if last else '\nСообщений пока не было.'))
+    else:
+        text = f'⚠️ Почта {html.escape(cfg[0])}: {html.escape(st.get("error") or "ещё не проверялась, подождите минуту")}'
+    await message.answer(text, parse_mode='HTML')
+
+
 @dp.message(F.text)
 async def other_text(message: Message):
     if db.user_by_chat(message.chat.id):
-        return await message.answer('Команды: /tasks — задачи на сегодня. Работа с клиентами — на сайте CRM.')
+        return await message.answer('Команды: /tasks — задачи на сегодня, /avito — проверка почты Авито. Работа с клиентами — на сайте CRM.')
     _diag('other-text', False)
     await message.answer('Чтобы подключить уведомления, отправьте сюда <b>6 цифр</b> из CRM: «Настройки» → «Telegram-уведомления».',
                          parse_mode='HTML')
@@ -275,6 +416,8 @@ async def scheduler(app):
 
 
 async def lifecycle(app):
+    global _APP
+    _APP = app
     token = os.getenv('CRM_BOT_TOKEN', '').strip()
     app['bot'] = None
     app['bot_status'] = 'disabled'
@@ -292,6 +435,7 @@ async def lifecycle(app):
             log.exception('CRM bot start failed')
             app['bot_status'] = 'error'
         tasks.append(asyncio.create_task(scheduler(app)))
+        tasks.append(asyncio.create_task(avito_loop(app)))
     else:
         log.info('CRM bot disabled: set CRM_BOT_TOKEN')
     yield

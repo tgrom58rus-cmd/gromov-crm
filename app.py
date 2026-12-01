@@ -843,7 +843,10 @@ async def health(request):
                               'telegram_linked': len(db.tg_users()),
                               'telegram_last_try': (lambda v: __import__('json').loads(v) if v else None)(db.meta_get('tg_last_try')),
                               'last_lead_min_ago': ago(db.meta_get('last_lead')),
-                              'last_rejected_min_ago': ago(_STATE.get('lead_rejected'))})
+                              'last_rejected_min_ago': ago(_STATE.get('lead_rejected')),
+                              'avito_mail': (request.app.get('avito_mail') or {}).get('status', 'off'),
+                              'avito_mail_checked_min_ago': ago((request.app.get('avito_mail') or {}).get('checked')),
+                              'avito_last_min_ago': ago((lambda v: __import__('json').loads(v)['t'] if v else None)(db.meta_get('avito_last')))})
 
 
 async def static(request):
