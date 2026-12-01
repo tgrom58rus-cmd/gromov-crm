@@ -297,6 +297,90 @@ async def avito_loop(app):
         await asyncio.sleep(AVITO_TICK)
 
 
+# ------------------------------------------------------------------ сайт громовлес.рф: работает ли он
+SITE_TICK = 120            # проверка раз в 2 минуты
+SITE_FAILS = 3             # тревога после 3 неудач подряд (~5 мин): короткий перезапуск при обновлении — не тревога
+SITE_REMIND = 3600         # пока сайт лежит — напоминание раз в час
+SITE_DEFAULT = 'https://xn--b1abhxdlbnp.xn--p1ai'
+
+
+def site_base():
+    from urllib.parse import urlsplit
+    raw = (os.getenv('SITE_URL') or '').strip().rstrip('/') or SITE_DEFAULT
+    u = urlsplit(raw if '://' in raw else 'https://' + raw)
+    try:
+        host = u.hostname.encode('idna').decode('ascii')
+    except Exception:
+        return SITE_DEFAULT
+    return f'{u.scheme or "https"}://{host}' + (f':{u.port}' if u.port else '')
+
+
+def _mins(sec):
+    m = max(1, int(round(sec / 60)))
+    return f'{m} мин' if m < 60 else f'{m // 60} ч {m % 60:02d} мин'
+
+
+async def site_probe(session, base):
+    """'' — сайт работает; иначе короткое описание ошибки. Проверяем главную и /health."""
+    import aiohttp
+    for path in ('/health', '/'):
+        try:
+            async with session.get(base + path, timeout=aiohttp.ClientTimeout(total=25), allow_redirects=True,
+                                   headers={'User-Agent': 'GromovCRM-monitor/1.0'}) as r:
+                await r.read()
+                if r.status != 200:
+                    return f'{path} → ответ {r.status}'
+        except asyncio.TimeoutError:
+            return f'{path} → нет ответа 25 сек'
+        except aiohttp.ClientSSLError:
+            return f'{path} → ошибка SSL-сертификата'
+        except aiohttp.ClientConnectorError:
+            return f'{path} → не удаётся подключиться к серверу'
+        except Exception as e:
+            return f'{path} → {e.__class__.__name__}: {str(e)[:120]}'
+    return ''
+
+
+async def site_loop(app):
+    import aiohttp
+    bot = app['bot']
+    st = app['site'] = {'status': 'checking'}
+    fails = 0
+    await asyncio.sleep(30)
+    async with aiohttp.ClientSession() as session:
+        while True:
+            base = site_base()
+            try:
+                err = await site_probe(session, base)
+                now = db.now()
+                down_since = float(db.meta_get('site_down_since', '0') or 0)
+                if not err:
+                    fails = 0
+                    st.update(status='ok', checked=now, error='')
+                    if down_since:
+                        db.meta_set('site_down_since', '')
+                        await _avito_admins(bot, f'🟢 <b>Сайт снова работает</b>\n{html.escape(base)} был недоступен примерно {_mins(now - down_since)}.')
+                else:
+                    fails += 1
+                    st.update(status='down' if fails >= SITE_FAILS else 'checking', checked=now, error=err)
+                    log.warning('Site check failed (%s): %s', fails, err)
+                    if fails >= SITE_FAILS:
+                        first = not down_since
+                        if first:
+                            down_since = now - SITE_TICK * (SITE_FAILS - 1)
+                            db.meta_set('site_down_since', down_since)
+                        if first or now - float(db.meta_get('site_alert', '0') or 0) > SITE_REMIND:
+                            db.meta_set('site_alert', now)
+                            await _avito_admins(bot, ('🔴 <b>Сайт не отвечает</b>' if first else '🔴 <b>Сайт всё ещё не работает</b>') +
+                                                f' — уже {_mins(now - down_since)}\n{html.escape(base)}\n<i>{html.escape(err)}</i>\n\n'
+                                                'Что сделать: Amvera → проект bana-1 → «Логи» (посмотреть ошибку) → «Перезапустить». '
+                                                'Когда сайт заработает, придёт сообщение 🟢.',
+                                                kb([[('Открыть сайт', base)], [('Открыть Amvera', 'https://cloud.amvera.ru/')]]))
+            except Exception:
+                log.exception('site monitor tick failed')
+            await asyncio.sleep(SITE_TICK)
+
+
 @dp.callback_query(F.data.startswith('am:'))
 async def avito_add(cb: CallbackQuery):
     u = await staff(cb)
@@ -483,6 +567,7 @@ async def lifecycle(app):
             app['bot_status'] = 'error'
         tasks.append(asyncio.create_task(scheduler(app)))
         tasks.append(asyncio.create_task(avito_loop(app)))
+        tasks.append(asyncio.create_task(site_loop(app)))
     else:
         log.info('CRM bot disabled: set CRM_BOT_TOKEN')
     yield

@@ -846,6 +846,8 @@ async def health(request):
                               'last_rejected_min_ago': ago(_STATE.get('lead_rejected')),
                               'avito_mail': (request.app.get('avito_mail') or {}).get('status', 'off'),
                               'avito_mail_checked_min_ago': ago((request.app.get('avito_mail') or {}).get('checked')),
+                              'site': (request.app.get('site') or {}).get('status', 'off'),
+                              'site_checked_min_ago': ago((request.app.get('site') or {}).get('checked')),
                               'avito_last_min_ago': ago((lambda v: __import__('json').loads(v)['t'] if v else None)(db.meta_get('avito_last')))})
 
 
