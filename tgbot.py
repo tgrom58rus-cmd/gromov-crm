@@ -210,10 +210,42 @@ async def avito_notify(bot, m):
         await send(bot, u['tg_chat'], _avito_text(m, cl), kb(rows))
 
 
-async def _avito_admins(bot, text):
-    for u in db.tg_users():
-        if u['role'] == 'admin':
-            await send(bot, u['tg_chat'], text)
+async def _avito_admins(bot, text, markup=None):
+    users = db.tg_users()
+    admins = [u for u in users if u['role'] == 'admin'] or users    # если админ не подключил Telegram — всем
+    for u in admins:
+        await send(bot, u['tg_chat'], text, markup)
+
+
+ALERTS = {
+    'moderation': ('⚠️ <b>Авито: объявление не прошло модерацию</b>', 'Исправьте объявление — пока оно не показывается покупателям.', '📝 Открыть на Авито'),
+    'expire': ('⏳ <b>Авито: объявление заканчивается или снято</b>', 'Продлите или активируйте снова, чтобы не терять заявки.', '📝 Открыть на Авито'),
+    'review': ('⭐ <b>Новый отзыв на Авито</b>', 'Ответьте на отзыв — покупатели читают ответы.', '⭐ Открыть отзыв'),
+    'wallet': ('💳 <b>Авито: заканчиваются деньги на кошельке</b>', 'Пополните кошелёк, иначе продвижение остановится.', '💳 Открыть кошелёк'),
+}
+
+
+async def avito_alert(bot, m):
+    head, hint, btn = ALERTS[m['kind']]
+    lines = [head]
+    if m.get('item'):
+        lines.append(f'«{html.escape(m["item"])}»')
+    if m['kind'] == 'review' and m.get('rating'):
+        r = int(m['rating'])
+        lines.append('Оценка: ' + '★' * r + '☆' * (5 - r) + (' — ответьте поскорее!' if r <= 3 else ''))
+    body = m.get('text') or m.get('subject') or ''
+    if body:
+        lines.append('<blockquote>' + html.escape(body[:500]) + '</blockquote>')
+    lines.append(f'<i>{hint}</i>')
+    db.meta_set('avito_alert_last', json.dumps({'t': db.now(), 'kind': m['kind'], 'subject': m.get('subject', '')}, ensure_ascii=False))
+    await _avito_admins(bot, '\n'.join(lines), kb([[(btn, m.get('link') or 'https://www.avito.ru/profile')]]))
+
+
+def _avito_other(m):
+    """Прочие письма Авито не пересылаем, но запоминаем темы — видно в /avito, можно добавить нужные."""
+    other = json.loads(db.meta_get('am_other', '[]') or '[]')
+    other = (other + [[db.now(), m.get('subject', '')]])[-15:]
+    db.meta_set('am_other', json.dumps(other, ensure_ascii=False))
 
 
 async def avito_loop(app):
@@ -236,12 +268,22 @@ async def avito_loop(app):
                     if m.get('msgid') and m['msgid'] in seen:
                         continue
                     seen = (seen + [m['msgid']])[-300:] if m.get('msgid') else seen
-                    await avito_notify(bot, m)
+                    kind = m.get('kind', 'message')
+                    if kind == 'message':
+                        await avito_notify(bot, m)
+                    elif kind in ALERTS:
+                        await avito_alert(bot, m)
+                    else:
+                        _avito_other(m)
                 db.meta_set('am_seen', json.dumps(seen))
                 if st.get('status') != 'ok' and db.meta_get('am_ok_user') != cfg[0]:
                     db.meta_set('am_ok_user', cfg[0])
                     await _avito_admins(bot, f'✅ Почта Авито подключена: {html.escape(cfg[0])}\n'
                                              'Новые сообщения с Авито будут приходить сюда в течение 1–2 минут.')
+                if db.meta_get('am_alerts_on') != cfg[0]:
+                    db.meta_set('am_alerts_on', cfg[0])
+                    await _avito_admins(bot, '🔔 Теперь сюда же приходят письма Авито о модерации и окончании объявлений, '
+                                             'новых отзывах и деньгах на кошельке.')
                 st.update(status='ok', checked=db.now(), error='')
             except Exception as e:
                 err = str(e)[:200] or e.__class__.__name__
@@ -302,8 +344,13 @@ async def avito_cmd(message: Message):
                 '<b>AVITO_MAIL</b> (адрес ящика) и <b>AVITO_MAIL_PASSWORD</b> (пароль приложения) и перезапустите проект.')
     elif st.get('status') == 'ok':
         last = json.loads(db.meta_get('avito_last', 'null') or 'null')
+        alert = json.loads(db.meta_get('avito_alert_last', 'null') or 'null')
+        other = json.loads(db.meta_get('am_other', '[]') or '[]')[-5:]
+        names = {'moderation': 'модерация', 'expire': 'окончание объявления', 'review': 'отзыв', 'wallet': 'кошелёк'}
         text = (f'✅ Почта Авито работает: {html.escape(cfg[0])}\nПроверка — раз в минуту.'
-                + (f'\nПоследнее сообщение: {db.fmt_dt(last["t"])}' if last else '\nСообщений пока не было.'))
+                + (f'\nПоследнее сообщение покупателя: {db.fmt_dt(last["t"])}' if last else '\nСообщений покупателей пока не было.')
+                + (f'\nПоследнее служебное: {names.get(alert["kind"], "")} · {db.fmt_dt(alert["t"])}' if alert else '')
+                + ('\n\nДругие письма Авито (не пересылаются):\n' + '\n'.join(f'• {db.fmt_dt(t)} — {html.escape(sj[:80])}' for t, sj in other) if other else ''))
     else:
         text = f'⚠️ Почта {html.escape(cfg[0])}: {html.escape(st.get("error") or "ещё не проверялась, подождите минуту")}'
     await message.answer(text, parse_mode='HTML')

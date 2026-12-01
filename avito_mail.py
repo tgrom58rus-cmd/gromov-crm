@@ -1,4 +1,4 @@
-"""Уведомления о сообщениях на Авито через почту.
+"""Уведомления с Авито через почту: сообщения покупателей, модерация и окончание объявлений, отзывы, кошелёк.
 
 Авито на бесплатном тарифе не отдаёт чаты по API, но присылает на e-mail письмо «Вам пришло новое сообщение».
 CRM раз в минуту заглядывает в отдельный почтовый ящик (IMAP), находит такие письма и отправляет сотрудникам
@@ -146,8 +146,58 @@ def _snippet(text, item, sender):
     return '\n'.join(lines)[:700].strip()
 
 
+# Служебные письма Авито, о которых стоит знать сразу. Порядок важен: отзыв и кошелёк проверяем раньше «сообщения».
+KINDS = (
+    ('review', re.compile(r'(?i)отзыв')),
+    ('wallet', re.compile(r'(?i)недостаточно (средств|денег)|не хватает (средств|денег)|пополните|пополнить (кошел|баланс)|'
+                          r'(заканчива|закончил)\w*\s+(деньги|средства)|низк\w+ баланс|баланс\w*\s+(ниже|скоро|почти)|'
+                          r'кошел\w+.{0,40}(пуст|законч|мало)|продвижение (остановлен|приостановлен)')),
+    ('moderation', re.compile(r'(?i)отклон[её]н|заблокирован|блокировк|не прош(ло|ли|ла) (модерац|проверк)|нарушени\w+ правил|'
+                              r'требу\w+ (исправлен|изменен)|исправьте объявлен|отправлено на доработку')),
+    ('expire', re.compile(r'(?i)истека|заканчива\w+ срок|срок (размещения|публикации)|скоро (закончится|снимется|перестанет)|'
+                          r'снят\w* с публикации|перестал\w* показываться|перестанет показываться|деактивир|ушл\w+ в архив|'
+                          r'перенес\w+ в архив|в архиве|публикация (закончилась|завершена)|размещение (закончилось|завершено)')),
+)
+
+
+def _first_link(links):
+    for u in links:
+        if re.match(r'https://([a-z0-9-]+\.)*avito\.ru/', u, re.I) and not re.search(r'(?i)unsubscribe|settings|notification|/help|support|\.(png|jpe?g|gif)', u):
+            return u
+    return 'https://www.avito.ru/profile'
+
+
+def _service(kind, subject, text, rich, plain):
+    text_clean = re.sub(r'\n\s*\n+', '\n', text)
+    item = _item(text_clean, subject)
+    rating = ''
+    if kind == 'review':
+        m = re.search(r'(?i)оценк\w*\s*:?\s*([1-5])|([1-5])\s*(?:из\s*5|★|звезд)', subject + '\n' + text_clean)
+        rating = (m.group(1) or m.group(2)) if m else ('' if '★' not in text_clean else str(min(5, text_clean.count('★'))))
+    lines = []
+    for ln in text_clean.splitlines():
+        ln = re.sub(r'\[\[[^\]]*\]\]', '', ln)
+        ln = re.sub(r'https?://\S+', '', ln).strip(' \t>|:')             # ссылки — в кнопке, в тексте не нужны
+        if not ln or len(ln) < 3 or re.fullmatch(r'[\d\s:.,★☆]+', ln):
+            continue
+        if re.fullmatch(r'(?i)(ответить|перейти|открыть|посмотреть|продлить|пополнить|исправить|подробнее)\b.{0,30}', ln):
+            continue
+        if kind == 'review' and re.match(r'(?i)оценк', ln):
+            continue
+        if re.search(r'(?i)отписат|настройк\w* уведомлен|не отвечайте|автоматическ|©|политик|конфиденциальн|app store|google play|скачайте|^\s*здравствуйте', ln):
+            continue
+        if ln.strip() == subject.strip():
+            continue
+        lines.append(ln)
+        if sum(len(x) for x in lines) > 450:
+            break
+    return {'kind': kind, 'subject': subject[:200], 'item': item[:120], 'rating': rating, 'text': '\n'.join(lines)[:500].strip(),
+            'link': _first_link(_links(rich, plain))}
+
+
 def parse(raw):
-    """bytes письма → dict или None, если это не уведомление о сообщении от настоящего Авито."""
+    """bytes письма → dict с полем kind или None, если письмо не от настоящего Авито.
+    kind: message — сообщение покупателя; review, wallet, moderation, expire — служебные; other — прочее (не пересылаем)."""
     msg = email.message_from_bytes(raw)
     from_name, addr = parseaddr(_hdr(msg.get('From')))
     subject = _hdr(msg.get('Subject'))
@@ -155,12 +205,19 @@ def parse(raw):
         return None
     plain, rich = _bodies(msg)
     text = plain if plain.strip() else _html_to_text(rich)
+    msgid = (msg.get('Message-ID') or '').strip()[:200]
+    for kind, rx in KINDS:                       # сначала по теме письма — она надёжнее всего
+        if rx.search(subject):
+            return dict(_service(kind, subject, text, rich, plain), msgid=msgid)
     if not re.search(r'(?i)сообщени|написал|messenger', subject + ' ' + text[:3000]):
-        return None                      # Авито пишет и про другое: модерация, оплата, отчёты — такие пропускаем
+        for kind, rx in KINDS:                   # тема не подсказала — смотрим начало текста
+            if rx.search(text[:1500]):
+                return dict(_service(kind, subject, text, rich, plain), msgid=msgid)
+        return {'kind': 'other', 'subject': subject[:200], 'msgid': msgid}
     text_clean = re.sub(r'\n\s*\n+', '\n', text)
     item = _item(text_clean, subject)
     sender = _sender(text_clean, subject, from_name)
-    return {'subject': subject[:200], 'sender': sender[:60], 'item': item[:120],
+    return {'kind': 'message', 'subject': subject[:200], 'sender': sender[:60], 'item': item[:120],
             'text': _snippet(text_clean, item, sender), 'link': _chat_link(_links(rich, plain)),
             'msgid': (msg.get('Message-ID') or '').strip()[:200]}
 
