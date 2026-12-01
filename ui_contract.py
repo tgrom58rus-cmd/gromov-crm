@@ -457,7 +457,7 @@ def contract_done_page(ct, data, cl, me, csrf, items=None, **kw):
                  f'<td class="num"><b>{db.rub(amt)}</b></td><td>{btn}</td></tr>')
     pays += f'<tr class="tot"><td>Осталось получить</td><td class="num">{db.rub(left)}</td><td></td></tr>'
     rows = [('Заказчик', d['fio']), ('Изготовление', K._deadline_text(d['deadline'])), ('Отгрузка', str(data.get('shipment') or '').strip() or d['shipment']),
-            ('Доставка', {'own': 'наша, в цене', 'carrier': 'перевозчик, оплачивает Заказчик', 'pickup': 'самовывоз'}[d['delivery_mode']]),
+            ('Доставка', {'own': 'наша (сторонний перевозчик), стоимость ориентировочная', 'carrier': 'перевозчик, оплачивает Заказчик', 'pickup': 'самовывоз'}[d['delivery_mode']]),
             ('Сборка', 'входит' if d['assembly'] else 'не входит'),
             ('Кровельные работы', ('входят, срок ' + d['roof_deadline']) if d['roof'] else 'не входят')]
     blanks = [lab for k, lab, req in K.FIELDS if req and not str(data.get(k) or '').strip()]
