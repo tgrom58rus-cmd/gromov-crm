@@ -20,7 +20,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.shared import Cm, Emu, Pt, RGBColor
 
 EXECUTOR = {
     'short': 'ИП Громов О. Н.',
@@ -287,18 +287,16 @@ def clauses(d):
           f"Остаток{' (кроме сумм по п. 2.4)' if later else ''} в размере {money(d['before'])} Заказчик оплачивает после получения Сруба: в день " +
           ('его разгрузки на объекте' if dm == 'own' else 'погрузки Сруба в транспорт ' +
            ('перевозчика' if dm == 'carrier' else 'Заказчика') + ' на площадке Исполнителя') +
-          ', при подписании акта приёмки Сруба (п. 6.1).' +
+          '.' +
           (' До этой оплаты Исполнитель вправе не начинать сборку, срок сборки сдвигается на время задержки.' if asm else '')]
     if later:
-        acts_w = 'актов' if d['asm_extra_cost'] else 'акта'
         if len(later) > 1:
-            s2.append('Заказчик оплачивает по факту выполнения, при подписании соответствующих актов (п. 6.3):')
+            s2.append('Заказчик оплачивает по факту выполнения:')
             s2.append(f'   а) {later[0]} — в день окончания сборки;')
             s2.append(f'   б) {later[1]} — в день окончания кровельных работ.')
         else:
             what = 'сборки' if at_asm else 'кровельных работ'
-            s2.append(f'Заказчик оплачивает {later[0]} по факту выполнения: в день окончания {what}, при подписании '
-                      f'{acts_w} (п. 6.3).')
+            s2.append(f'Заказчик оплачивает {later[0]} по факту выполнения: в день окончания {what}.')
     s2.append('\x00PAY')
     s2.append('Оплата — на расчётный счёт Исполнителя или наличными; оплата считается произведённой в день поступления '
               'денег Исполнителю. Право собственности на Сруб переходит к Заказчику после оплаты по п. 2.3.')
@@ -571,6 +569,9 @@ def _shade(cell, fill=SHADE):
     tcpr.append(sh)
 
 
+FULL_IND = 0.19   # сдвиг на поле ячейки: рамка таблицы ровно по полям страницы, ширина 17 см = ширина текста
+
+
 def _tbl_indent(table, cm):
     ind = OxmlElement('w:tblInd'); ind.set(qn('w:w'), str(int(cm * 567))); ind.set(qn('w:type'), 'dxa')
     table._tbl.tblPr.append(ind)
@@ -628,7 +629,7 @@ def _cont(doc, text, indent=1.0):
     return p
 
 
-def _money_table(doc, rows, total=None, head=None, indent=1.0, widths=(12.2, 4.0)):
+def _money_table(doc, rows, total=None, head=None, indent=FULL_IND, widths=(13.0, 4.0)):
     """Аккуратная таблица сумм: строки с тонкими линиями, итог в бежевой полосе."""
     n = len(rows) + (1 if total else 0) + (1 if head else 0)
     cols = len(widths)
@@ -667,6 +668,32 @@ def _widths(t, widths):
     lay = OxmlElement('w:tblLayout'); lay.set(qn('w:type'), 'fixed'); t._tbl.tblPr.append(lay)
 
 
+_TBLPR_ORDER = ('tblStyle', 'tblpPr', 'tblOverlap', 'bidiVisual', 'tblStyleRowBandSize', 'tblStyleColBandSize', 'tblW',
+                'jc', 'tblCellSpacing', 'tblInd', 'tblBorders', 'shd', 'tblLayout', 'tblCellMar', 'tblLook')
+
+
+def _fix_tables(doc):
+    """Каждой таблице — фиксированная ширина (сумма колонок), раскладка fixed, свойства по порядку схемы, без дублей."""
+    for t in doc.tables:
+        pr = t._tbl.tblPr
+        width = sum(int(g.get(qn('w:w')) or 0) for g in t._tbl.tblGrid.findall(qn('w:gridCol')))
+        kids = {}
+        for el in list(pr):
+            kids[el.tag] = el   # последний из дублей
+            pr.remove(el)
+        w = OxmlElement('w:tblW'); w.set(qn('w:w'), str(width)); w.set(qn('w:type'), 'dxa')
+        kids[qn('w:tblW')] = w
+        lay = OxmlElement('w:tblLayout'); lay.set(qn('w:type'), 'fixed')
+        kids[qn('w:tblLayout')] = lay
+        for name in _TBLPR_ORDER:
+            el = kids.get(qn('w:' + name))
+            if el is not None:
+                pr.append(el)
+        for row in t.rows:   # ширина ячеек = ширина колонок сетки
+            for c, g in zip(row.cells, t._tbl.tblGrid.findall(qn('w:gridCol'))):
+                c.width = Emu(int(g.get(qn('w:w'))) * 635)
+
+
 def _keep_rows(t):
     """Небольшая таблица не разрывается между страницами."""
     for row in t.rows[:-1]:
@@ -701,7 +728,7 @@ def _price_table(doc, d):
     groups, tail = price_groups(d['price_rows'])
     n = sum(1 + len(r) for _, r in groups) + len(tail) + 1
     t = doc.add_table(rows=n, cols=3)
-    _borders(t, 'D8CBB5'); _tbl_indent(t, 1.0); _no_split(t)
+    _borders(t, 'D8CBB5'); _tbl_indent(t, FULL_IND); _no_split(t)
     R = WD_ALIGN_PARAGRAPH.RIGHT
     i, k = 0, 0
     one = len(groups) == 1 and not tail
@@ -727,17 +754,17 @@ def _price_table(doc, d):
         _shade(c[j], '24382B')
         for r in c[j].paragraphs[0].runs:
             r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
-    _widths(t, (0.9, 11.8, 3.5))
+    _widths(t, (0.9, 12.6, 3.5))
     _keep_rows(t)
     gap = _p(doc, after=2); gap.paragraph_format.line_spacing = 0.6
 
 
 def _pay_table(doc, d):
     p = _p(doc, 'График платежей (сводно по пп. 2.2–2.4):', 10, True, WD_ALIGN_PARAGRAPH.LEFT, before=2, after=2)
-    p.paragraph_format.left_indent = Cm(1.0); p.paragraph_format.keep_with_next = True
+    p.paragraph_format.keep_with_next = True
     rows = [(a, b, rub(c)) for a, b, c in d['pay_rows']]
     t = _money_table(doc, rows, ('Итого', '', rub(sum(c for _, _, c in d['pay_rows']))),
-                     head=('Платёж', 'Срок', 'Сумма'), widths=(4.7, 8.3, 3.2))
+                     head=('Платёж', 'Срок', 'Сумма'), widths=(4.7, 9.1, 3.2))
     for c in t.rows[-1].cells:
         _shade(c, '24382B')
         for r in c.paragraphs[0].runs:
@@ -813,7 +840,7 @@ def _footer(doc, number):
 
 def _requisites(doc, d):
     t = doc.add_table(rows=3, cols=2)
-    _borders(t, 'D8CBB5'); _no_split(t); _tbl_indent(t, 0.19)
+    _borders(t, 'D8CBB5'); _no_split(t); _tbl_indent(t, FULL_IND)
     ex = (f"{EXECUTOR['full']}\nОГРНИП {EXECUTOR['ogrnip']}\nИНН {EXECUTOR['inn']}\nр/с {EXECUTOR['account']}\n"
           f"{EXECUTOR['bank']}\nБИК {EXECUTOR['bik']}\nк/с {EXECUTOR['corr']}\n{EXECUTOR['city']}\nтел. {EXECUTOR['phone']}")
     cu = (f"{d['fio']}\nдата рождения: {d['birth']}\nпаспорт {d['passport']}\nвыдан {d['passport_by']} {d['passport_date']}\n"
@@ -1026,13 +1053,13 @@ def prepare(data, items=None):
     # график платежей (сводно по пп. 2.2–2.4)
     pay = [('Аванс', 'в течение 3 банковских дней с даты подписания Договора (п. 2.2)', d['advance']),
            ('Остаток' + (' (кроме сумм по п. 2.4)' if d['assembly_cost'] or d['asm_extra_cost'] or (d['roof'] and d['roof_price']) else ''),
-            'после получения Сруба, при подписании акта приёмки Сруба (п. 2.3)', d['before'])]
+            'после получения Сруба: в день ' + ('его разгрузки на объекте' if d['delivery_mode'] == 'own' else 'погрузки') + ' (п. 2.3)', d['before'])]
     if d['assembly_cost']:
-        pay.append(('Сборка', 'по факту: в день окончания сборки, при подписании акта сборки (п. 2.4)', d['assembly_cost']))
+        pay.append(('Сборка', 'по факту: в день окончания сборки (п. 2.4)', d['assembly_cost']))
     if d['asm_extra_cost']:
         pay.append((d['asm_extra_label'], 'по факту: в день окончания сборки (п. 2.4)', d['asm_extra_cost']))
     if d['roof'] and d['roof_price']:
-        pay.append(('Кровельные работы', 'по факту: в день окончания работ, при подписании акта кровельных работ (п. 2.4)', d['roof_price']))
+        pay.append(('Кровельные работы', 'по факту: в день окончания кровельных работ (п. 2.4)', d['roof_price']))
     d['pay_rows'] = pay
     fio = d['fio'].split()
     d['fio_short'] = (fio[0] + ' ' + ' '.join(x[0] + '.' for x in fio[1:3])) if fio else '________________'
@@ -1127,6 +1154,7 @@ def build_docx(data, r=None, items=None, model_png=None, model_url=''):
         t = doc.add_table(rows=1, cols=2); _no_borders(t)
         _cell(t.rows[0].cells[0], f"Исполнитель ____________ / {EXECUTOR['sign']}")
         _cell(t.rows[0].cells[1], f"Заказчик ____________ / {d['fio_short']}", align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _fix_tables(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -1215,16 +1243,17 @@ def build_act_docx(data, kind='srub', r=None, act_date=''):
     for line in lines:
         _clause(doc, line, after=5, indent=0.7)
     if kind == 'extras':
-        t = doc.add_table(rows=len(d['extras']), cols=3); _borders(t, 'D8CBB5'); _tbl_indent(t, 0.7)
+        t = doc.add_table(rows=len(d['extras']), cols=3); _borders(t, 'D8CBB5'); _tbl_indent(t, FULL_IND)
         for i, x in enumerate(d['extras']):
             _cell(t.rows[i].cells[0], x['name'], True); _cell(t.rows[i].cells[1], x['desc'] or '—')
             _cell(t.rows[i].cells[2], rub(x['price']) if x['price'] else 'входит в цену', align=WD_ALIGN_PARAGRAPH.RIGHT)
-        _widths(t, (6.5, 6.5, 3.49))
+        _widths(t, (6.5, 7.0, 3.5))
         _p(doc, after=2)
         _clause(doc, '2. Работы выполнены, материалы поставлены в объёме, указанном в п. 1.3 Договора.', after=5, indent=0.7)
     _p(doc, 'Акт составлен в двух экземплярах, по одному для каждой Стороны.', before=4)
     _p(doc, before=12)
     _signs(doc, d)
+    _fix_tables(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
