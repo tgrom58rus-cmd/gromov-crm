@@ -323,7 +323,7 @@ li.warn{margin-bottom:8px}
 .ad-prev p{margin:0 0 8px}.ad-prev ul{margin:0 0 10px;padding-left:20px}
 
 /* КП: 3D-модель */
-.kp-3d .ph{display:flex;justify-content:space-between;align-items:center}
+.kp-3d .ph,.kp-staff3d .ph{display:flex;justify-content:space-between;align-items:center}
 .kp-3d-img{position:relative;aspect-ratio:3/2;background:#efe7d7;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;margin-bottom:10px}
 .kp-3d-img img{width:100%;height:100%;object-fit:cover;display:block;transition:opacity .3s}
 .kp-3d-img img.busy{opacity:.45}

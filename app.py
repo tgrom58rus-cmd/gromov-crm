@@ -438,6 +438,30 @@ async def kp_staff_png(request):
     return web.Response(body=data, content_type='image/png', headers={'Cache-Control': 'private, max-age=86400'})
 
 
+async def kp_staff_3d(request):
+    # вращаемая 3D «для нас» (только сотрудники): страница с three.js; геометрия — /kp/staff3d.bin
+    from kp import render3d
+    S = render3d.from_query(request.query)
+    if not S.get('staff'):
+        raise web.HTTPBadRequest(text='Нет параметров модели — откройте из КП')
+    return html(ui_kp.staff_3d_page(S))
+
+
+async def kp_staff_bin(request):
+    from kp import render3d
+    S = render3d.from_query(request.query)
+    if not S.get('staff'):
+        raise web.HTTPBadRequest()
+    try:
+        data = await asyncio.to_thread(render3d.staff_mesh_bytes, S)
+    except Exception:
+        log.exception('staff3d.bin failed')
+        raise web.HTTPInternalServerError()
+    resp = web.Response(body=data, content_type='application/octet-stream', headers={'Cache-Control': 'private, max-age=86400'})
+    resp.enable_compression()
+    return resp
+
+
 async def kp_model_png(request):
     # картинка 3D-модели для калькулятора КП (та же, что в PDF и у клиента по ссылке)
     from kp import render3d
@@ -498,17 +522,21 @@ async def kp_view(request):
     if not q or not q['payload']:
         raise web.HTTPNotFound(text='КП не найдено')
     payload = json.loads(q['payload'])
-    model_q, text = '', ''
+    model_q, text, staff_q = '', '', ''
     try:
         from kp import render3d
         s = _kp_service()
         r = s.calculate({k: str(v) for k, v in (payload.get('params') or {}).items()})
         model_q = render3d.to_query(render3d.from_result(r))
+        try:
+            staff_q = render3d.staff_query(render3d.staff_from(r, {k: str(v) for k, v in (payload.get('params') or {}).items()}))
+        except Exception:
+            staff_q = ''
         text = s.client_text(r, payload.get('items', []), payload.get('client_name') or '',
                              payload.get('valid_until') or '', render3d.site_url() + '/model?' + model_q, payload.get('note') or '')
     except Exception:
         log.exception('kp text failed')
-    return html(ui_kp.kp_done_page(q, payload, request['user'], model_q=model_q, text=text, **kw(request)))
+    return html(ui_kp.kp_done_page(q, payload, request['user'], model_q=model_q, text=text, staff_q=staff_q, **kw(request)))
 
 
 async def kp_pdf(request):
@@ -892,7 +920,7 @@ def make_app():
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
-    r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp/staff.png', kp_staff_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
+    r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp/staff.png', kp_staff_png); r.add_get('/kp/3d', kp_staff_3d); r.add_get('/kp/staff3d.bin', kp_staff_bin); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
     r.add_get('/roofcalc', roof_calc_api); r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
     r.add_get('/contract/{id:\\d+}', contract_view); r.add_get('/contract/{id:\\d+}.docx', contract_docx)

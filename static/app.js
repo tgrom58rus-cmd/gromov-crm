@@ -448,6 +448,7 @@ document.addEventListener('change', function (e) {
     var o = document.getElementById('kp-st-out'), t = document.getElementById('kp-st-top');
     if (!d.staff_q || !o || d.staff_q === stQ) return;
     stQ = d.staff_q; clearTimeout(stTimer);
+    var op = document.getElementById('kp-st-open'); if (op) { op.href = '/kp/3d?' + d.staff_q; op.hidden = false; }
     var ow = document.getElementById('kp-st-out-w'), tw = document.getElementById('kp-st-top-w');
     ow.textContent = 'Рисуем модель…'; ow.hidden = false; o.classList.add('busy'); t.classList.add('busy');
     stTimer = setTimeout(function () {

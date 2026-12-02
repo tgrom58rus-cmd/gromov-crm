@@ -357,8 +357,12 @@ def _boards(S, info, view):
     X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
     M = []
 
+    G = info.setdefault('bgroups', [])
+    grp = ['floor']
+
     def box(c, u, v, w, hu, hv, hw, kind):
         M.append(_obox((c[0], c[1] + lift, c[2]), u, v, w, hu, hv, hw, kind, .92 + rnd.random() * .14))
+        G.append('roof' if kind in ('rafter', 'batten') else grp[0])
 
     yL = lambda i: r + i * p
     inA, inB = A - .12, B - .12                       # внутри стен (концы прячутся в брёвнах)
@@ -377,20 +381,24 @@ def _boards(S, info, view):
             box(((x0 + x1) / 2, ytop - th / 2, zc), X, Y, Z, (x1 - x0) / 2, th / 2, wd / 2 - .003, 'board')
 
     yf = yL(1)                                         # верх пола — на уровне второго венца
+    grp[0] = 'floor'
     if 'f' in parts:
         beams(yf - .04 - .075)
         deck(yf, .04, -inA / 2, inA / 2)
     yc_top = yL(n - 1) + r                             # потолок — на верхнем венце длинных стен
     half = view == 'top'
+    grp[0] = 'ceiling'
     if 'c' in parts:
         beams(yc_top - .075)
         deck(yc_top + .025, .025, -inA / 2, 0 if half else inA / 2)
     if info.get('two'):                                # перекрытие между этажами: пол 2 этажа сверху, потолок 1 этажа снизу
         y2 = yL(n1) + r * .2
+        grp[0] = 'floor'
         if 'f' in parts or 'c' in parts:
             beams(y2 - .04 - .075)
         if 'f' in parts:
             deck(y2, .04, -inA / 2, inA / 2)
+        grp[0] = 'ceiling'
         if 'c' in parts:
             deck(y2 - .04 - .15, .025, -inA / 2, inA / 2)
     if 'r' in parts and view != 'top':
@@ -557,7 +565,15 @@ def _raster(TQ, W_, H_):
     return zbuf.reshape(H_, W_), tbuf.reshape(H_, W_), abuf.reshape(H_, W_), bbuf.reshape(H_, W_)
 
 
+_RLOCK = __import__('threading').Lock()    # картинки рисуем по одной: пик памяти ~0,5 ГБ на картинку
+
+
 def render(S, width=1200, height=800, labels=True, title=True, view='out'):
+    with _RLOCK:
+        return _render(S, width, height, labels, title, view)
+
+
+def _render(S, width=1200, height=800, labels=True, title=True, view='out'):
     logs, info = build_logs(S)
     _CTX['wild'] = S['cut'] == 'дикий'; _CTX['rmin'] = info['rmin']
     lift = LIFT if S.get('found', FOUNDATION) else 0
@@ -808,6 +824,70 @@ def _staff_cached(query, view, width, height):
 def staff_png(S, view='out', width=1200, height=800):
     """Картинка «для нас» (только CRM): снаружи с крышей или сверху без крыши."""
     return _staff_cached(staff_query(S), 'top' if view == 'top' else 'out', int(width), int(height))
+
+
+MESH_GROUPS = ('srub', 'found', 'roof', 'ceiling', 'floor')
+
+
+def staff_mesh(S):
+    """Геометрия модели «для нас» для вращаемой 3D в CRM (three.js): те же брёвна, проёмы и доски, что на картинке.
+    Двоичный формат: [uint32 длина заголовка][JSON][выравнивание], дальше по группам: позиции int16 (мм),
+    нормали int8, цвета uint8 (sRGB), индексы uint32."""
+    import json
+    import struct
+    logs, info = build_logs(S)
+    _CTX['wild'] = S['cut'] == 'дикий'; _CTX['rmin'] = info['rmin']
+    lift = LIFT if S.get('found', FOUNDATION) else 0
+    meshes = [_log_mesh(ln, rs, ax, (c[0], c[1] + lift, c[2]), kd, co, info['dmin'], info['dmax']) for ln, rs, ax, c, kd, co in logs]
+    groups = ['srub'] * len(meshes)
+    if lift:
+        st = [_box_mesh(*x) for x in info['strips']]
+        meshes += st; groups += ['found'] * len(st)
+    binfo = dict(info, lift=lift)
+    bm = _boards(S, binfo, '3d')
+    meshes += bm; groups += binfo.get('bgroups', [])
+    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166)}
+    acc = {g: ([], [], [], [], 0) for g in MESH_GROUPS}
+    for (P, N, U, CAP, tris, tint, seed, kind), g in zip(meshes, groups):
+        if kind in KCOL:
+            col = np.tile(np.array(KCOL[kind], float) * (tint if kind != 'found' else 1), (len(P), 1))
+        else:
+            grain = 1 + .05 * np.sin(U * math.tau * 9 + seed)
+            col = np.array([226, 168, 96], float)[None] * (grain * tint)[:, None]
+            col = np.where((CAP > 0)[:, None], np.where((CAP > .9)[:, None], np.array([196, 150, 98.]), np.array([238, 205, 148.])), col)
+        # треугольники — против часовой стрелки снаружи (как ждёт three.js)
+        t = np.asarray(tris)
+        a, b, c = P[t[:, 0]], P[t[:, 1]], P[t[:, 2]]
+        gn = np.cross(b - a, c - a); vn = N[t[:, 0]] + N[t[:, 1]] + N[t[:, 2]]
+        flip = (gn * vn).sum(1) < 0
+        t = t.copy(); t[flip] = t[flip][:, [0, 2, 1]]
+        Ps, Ns, Cs, Ts, off = acc[g]
+        Ps.append(P); Ns.append(N); Cs.append(col); Ts.append(t + off)
+        acc[g] = (Ps, Ns, Cs, Ts, off + len(P))
+    head = {'groups': [], 'A': info['A'], 'B': info['B'], 'top': info['top'] + lift, 'lift': lift,
+            'extX': info['extX'], 'extZ': info['extZ'], 'roof_top': binfo.get('roof_top', info['top']) + lift}
+    bufs = []
+    for g in MESH_GROUPS:
+        Ps, Ns, Cs, Ts, off = acc[g]
+        if not off:
+            continue
+        P = np.round(np.vstack(Ps) * 1000).astype('<i2'); N = np.round(np.clip(np.vstack(Ns), -1, 1) * 127).astype('i1')
+        C = np.clip(np.vstack(Cs), 0, 255).astype('u1'); T = np.vstack(Ts).astype('<u4')
+        head['groups'].append({'name': g, 'n': int(off), 'm': int(len(T))})
+        for arr in (P, N, C, T):
+            b = arr.tobytes(); bufs.append(b + b'\0' * (-len(b) % 4))
+    hj = json.dumps(head).encode(); hj += b' ' * (-len(hj) % 4)
+    return struct.pack('<I', len(hj)) + hj + b''.join(bufs)
+
+
+@lru_cache(maxsize=8)
+def _mesh_cached(query):
+    from urllib.parse import parse_qsl
+    return staff_mesh(from_query(dict(parse_qsl(query))))
+
+
+def staff_mesh_bytes(S):
+    return _mesh_cached(staff_query(S))
 
 
 def result_png(r, width=1200, height=800):

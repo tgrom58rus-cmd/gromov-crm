@@ -124,7 +124,8 @@ def staff_3d_html(p):
         cur = p.get(f'win{i}') or DEFAULTS[f'win{i}']
         opts = ''.join(f'<option value="{v}"{" selected" if v == cur else ""}>{t}</option>' for v, t in WIN_OPTS)
         return f'<div class="if-w{i}"><label>Окно {i}<select name="win{i}">{opts}</select></label></div>'
-    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><span class="muted small">клиент не видит</span></header><div class="pb">
+    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⟳ Покрутить в 3D</a></header><div class="pb">
+<p class="muted small" style="margin-top:0">Клиент не видит. «Покрутить в 3D» — модель можно вращать, приближать, включать и выключать крышу, потолок, пол.</p>
 <div class="kp-3d-img"><img id="kp-st-out" alt="3D: снаружи, с крышей" hidden><span id="kp-st-out-w" class="muted">Появится после расчёта…</span></div>
 <div class="kp-3d-img" style="margin-top:10px"><img id="kp-st-top" alt="3D: сверху без крыши — пол и потолок" hidden><span id="kp-st-top-w" class="muted"></span></div>
 <p class="muted small">Крыша — стропила и обрешётка, пол и потолок — балки и доски: показываем то, что отмечено в «Пиломатериалах» ниже. Без кровли, металла и утепления. Дверь и окна — только проёмы.</p>
@@ -137,6 +138,41 @@ def staff_3d_html(p):
 <div class="if-w1">{_num('win_w', p.get('win_w', ''), 'Ширина окна, м', '0.05', '0,5')}</div><div class="if-w1">{_num('win_h', p.get('win_h', ''), 'Высота окна, м', '0.05', '0,4')}</div></div>
 <p class="muted small">Дверь — по центру стены (если на стене примыкание перегородки — посередине ближайшей комнаты); лицевая стена — та, что видна на картинке, там же веранда. Окна — равномерно, мимо двери и перегородок.</p>
 </div></section>'''
+
+
+def staff_3d_page(S):
+    """Отдельная страница: вращаемая 3D «для нас» (three.js). Без цен; только для сотрудников (за входом в CRM)."""
+    m = lambda v: ('%g' % round(float(v), 2)).replace('.', ',')
+    kind = 'Дом' if S['type'] == 'дом' else 'Баня'
+    bits = [f"{kind} {m(S['L'])} × {m(S['W'])} м", '2 этажа' if int(S['floors']) == 2 else '1 этаж']
+    if S.get('door'):
+        bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м на {'длинной' if S['door'] == 'l' else 'короткой'} стене")
+    if S.get('wins'):
+        bits.append(f"окна: {len(S['wins'])} × {m(S['ww'])} × {m(S['wh'])} м")
+    chips = ''.join(f'<button type="button" class="c" data-g="{g}">{t}</button>'
+                    for g, t in (('roof', 'Крыша'), ('ceiling', 'Потолок'), ('floor', 'Пол'), ('found', 'Фундамент')))
+    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#24382b"><title>3D для нас · {e(bits[0])} · Громов Лес CRM</title>
+<style>
+[hidden]{{display:none!important}}
+html,body{{margin:0;-webkit-user-select:none;user-select:none;height:100%;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#24382b;background:#f3ecdf}}
+.bar{{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 14px;background:#24382b;color:#f3ecdf}}
+.bar b{{font-size:16px}} .bar span{{opacity:.8;font-size:13px}} .bar a{{color:#f3ecdf}}
+.tools{{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;background:#efe6d4;border-bottom:1px solid #dccfb6}}
+.c{{font:inherit;font-size:14px;padding:7px 12px;border-radius:999px;border:1px solid #cdbd9c;background:#fffaf0;color:#7a6c57;cursor:pointer}}
+.c.on{{background:#5f7a52;border-color:#5f7a52;color:#fff}} .v{{background:#fff;color:#24382b}} .sep{{width:1px;background:#d6c8ab;margin:0 4px}}
+#v3d{{position:relative;height:calc(100% - 118px);min-height:320px;background:linear-gradient(#f4ede0,#e2d6be)}}
+#v3d canvas{{display:block;width:100%;height:100%;touch-action:none}}
+#v3d-msg{{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#7a6c57}}
+.hint{{position:absolute;left:12px;bottom:10px;font-size:12px;color:#8a7a62;pointer-events:none}}
+@media (max-width:640px){{#v3d{{height:calc(100% - 160px)}}}}
+</style>
+<script type="importmap">{{"imports":{{"three":"/static/three.module.min.js?v=1"}}}}</script></head>
+<body><div class="bar"><b>3D для нас</b><span>{e(' · '.join(bits))}</span><span>клиент не видит · без кровли, металла и утепления</span></div>
+<div class="tools">{chips}<i class="sep"></i><button type="button" class="c v" data-view="out">Вид снаружи</button><button type="button" class="c v" data-view="top">Сверху без крыши</button></div>
+<div id="v3d"><div id="v3d-msg">Загружаем модель…</div><div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой</div></div>
+<script type="module" src="/static/staff3d.js?v=2"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):
@@ -173,7 +209,7 @@ def _text_block(text):
             '<p class="muted small">Вставьте в MAX, WhatsApp или Telegram. Можно отправить вместе с PDF.</p></div></section>')
 
 
-def kp_done_page(q, payload, me, csrf, model_q='', text='', **kw):
+def kp_done_page(q, payload, me, csrf, model_q='', text='', staff_q='', **kw):
     def amt(a):
         return '− ' + db.rub(-a) if a < 0 else db.rub(a)
     items = ''.join(f'<tr><td>{e(l)}</td><td class="num">{amt(a)}</td></tr>' for l, a, *_ in payload.get('items', []))
@@ -183,7 +219,7 @@ def kp_done_page(q, payload, me, csrf, model_q='', text='', **kw):
 <div class="grid2"><section class="panel"><header class="ph"><h2>Отправить клиенту</h2></header><div class="pb">
 <p>1. Скачайте PDF. &nbsp;2. Отправьте его клиенту в MAX.</p>
 <div class="row"><a class="btn primary" href="/kp/{q["id"]}.pdf" target="_blank" download>📄 Скачать PDF</a>{max_button(q["client_phone"] or "", q["client_max"] or "")}
-<a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>
+<a class="btn" href="/kp?from={q["id"]}">✎ Копия с правками</a>{f'<a class="btn" href="/kp/3d?{e(staff_q)}" target="_blank" rel="noopener">⟳ 3D для нас</a>' if staff_q else ''}
 {f'<a class="btn" href="/contract/new?quote={q["id"]}">📝 Сформировать договор</a><a class="btn" href="/c/{q["client_id"]}">Карточка клиента</a>' if q["client_id"] else ''}</div></div></section>
 {_text_block(text)}
 {_model_block(model_q)}
