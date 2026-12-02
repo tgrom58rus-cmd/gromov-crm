@@ -53,6 +53,7 @@ function build(buf, keepCam) {
   const prev = head;
   head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
   const bitsEl = $('#bits'); if (bitsEl && head.bits) bitsEl.textContent = head.bits;
+  ownFill();
   Object.values(groups).forEach(function (m) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
   groups = {};
   let o = 4 + hl; const pad = function (x) { return (x + 3) & ~3; };
@@ -233,10 +234,68 @@ document.addEventListener('click', function (e) {
   if (t.dataset.t === 'full') { window.open('/kp/3d?' + q, '_blank', 'noopener'); }
 });
 
+// ------------------------------------------------------------ свои значения (только модель и количество)
+const OWN = {rs: [.2, 1.5, 2], rn: [2, 80, 0], rsec: 's', bs: [.05, 1, 2], bn: [2, 120, 0], bsec: 's',
+             js: [.2, 1.5, 2], jn: [2, 80, 0], jsec: 's', ft: [15, 80, 0], ct: [10, 60, 0]};
+function ownVal(k, raw) {
+  raw = String(raw || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (OWN[k] === 's') {
+    const m = raw.match(/^(\d{2,3})\s*[xх×*]\s*(\d{2,3})$/);
+    return m && +m[1] >= 10 && +m[1] <= 400 && +m[2] >= 10 && +m[2] <= 400 ? (+m[1]) + 'x' + (+m[2]) : null;
+  }
+  const x = parseFloat(raw.replace(',', '.')), L = OWN[k];
+  if (!isFinite(x) || x < L[0] || x > L[1]) return null;
+  return String(L[2] ? Math.round(x * 100) / 100 : Math.round(x));
+}
+function ownFill() {
+  const p = new URLSearchParams(q);
+  document.querySelectorAll('[data-o]').forEach(function (el) {
+    if (document.activeElement === el) return;
+    const v = p.get(el.dataset.o) || '';
+    el.value = OWN[el.dataset.o] === 's' ? v : v.replace('.', ',');
+    el.classList.toggle('set', !!v); el.classList.remove('bad');
+  });
+  const d = $('#own'); if (d && [...p.keys()].some(function (k) { return k in OWN; })) d.open = true;
+}
+let ownT = null;
+function ownApply() {
+  const p = new URLSearchParams(q), own = new URLSearchParams();
+  Object.keys(OWN).forEach(function (k) { p.delete(k); });
+  let bad = false;
+  Object.keys(OWN).forEach(function (k) {
+    const el = document.querySelector('[data-o="' + k + '"]'); if (!el) return;
+    const v = ownVal(k, el.value);
+    el.classList.toggle('bad', v === null); el.classList.toggle('set', !!v);
+    if (v === null) bad = true; else if (v) { p.append(k, v); own.append(k, v); }
+  });
+  if (bad) return;
+  const nq = p.toString();
+  if (nq !== q) load(nq, true);
+  // сохранить в КП (поле формы) — форма КП пересчитает и пришлёт ту же ссылку
+  const msgO = {type: 'staff3d-own', own: own.toString()};
+  if (embed && window.parent !== window) window.parent.postMessage(msgO, location.origin);
+  else if (window.opener) try { window.opener.postMessage(msgO, location.origin); } catch (err) { /* окно КП закрыто */ }
+}
+document.addEventListener('input', function (e) {
+  if (!e.target.dataset || !e.target.dataset.o) return;
+  clearTimeout(ownT); ownT = setTimeout(ownApply, 450);
+});
+const ownReset = $('#own-reset');
+if (ownReset) ownReset.addEventListener('click', function () {
+  document.querySelectorAll('[data-o]').forEach(function (el) { el.value = ''; }); ownApply();
+});
+
 // из формы КП: новые параметры без перезагрузки страницы (камера остаётся, если размеры те же)
 window.addEventListener('message', function (e) {
   if (e.origin !== location.origin || !e.data || e.data.type !== 'staff3d-q' || e.data.q === q) return;
-  load(e.data.q, true);
+  // свои значения задаются здесь: если форма прислала то же самое, но со старыми своими — не откатываем
+  const strip = function (s) { const p = new URLSearchParams(s); Object.keys(OWN).forEach(function (k) { p.delete(k); }); return p.toString(); };
+  if (strip(e.data.q) === strip(q)) return;
+  const mine = new URLSearchParams(q), p = new URLSearchParams(e.data.q);
+  Object.keys(OWN).forEach(function (k) { p.delete(k); });
+  Object.keys(OWN).forEach(function (k) { if (mine.get(k)) p.append(k, mine.get(k)); });
+  load(p.toString(), true);
 });
 
 function size() {
@@ -252,3 +311,4 @@ if (embed && window.innerWidth >= 860) {    // встроенная во всю 
 size();
 load(q, false);
 if (embed && window.parent !== window) window.parent.postMessage({type: 'staff3d-ready', q: q}, location.origin);
+else if (window.opener) try { window.opener.postMessage({type: 'staff3d-ready', q: q}, location.origin); } catch (err) { /* нет окна КП */ }

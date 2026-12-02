@@ -324,7 +324,7 @@ document.addEventListener('change', function (e) {
                 'partition_length', 'partitions2', 'extension_mode', 'extension_side', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
                 'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling',
-                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h', 'roof_type', 'roof_ver', 'ver_floor'];
+                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h', 'roof_type', 'roof_ver', 'ver_floor', 'ver_warm', 'st_own'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
@@ -447,16 +447,36 @@ document.addEventListener('change', function (e) {
   }
   // 3D «для нас»: встроенная вращаемая модель; новые параметры — сообщением, без перезагрузки (камера остаётся)
   // пока модель внутри ещё грузится, изменения не теряются: как только она готова — получит последние параметры
-  var stQ = '', stTimer = null, stReady = false;
+  // 3D «На весь экран» открывается отдельной вкладкой и тоже получает все изменения формы
+  var stQ = '', stTimer = null, stReady = false, stWin = null;
   function stSend() {
-    var fr = document.getElementById('kp-st-frame');
-    if (fr && stReady && fr.contentWindow && stQ) fr.contentWindow.postMessage({type: 'staff3d-q', q: stQ}, location.origin);
+    var fr = document.getElementById('kp-st-frame'), m = {type: 'staff3d-q', q: stQ};
+    if (!stQ) return;
+    if (fr && stReady && fr.contentWindow) fr.contentWindow.postMessage(m, location.origin);
+    if (stWin && !stWin.closed) stWin.postMessage(m, location.origin);
   }
   window.addEventListener('message', function (e) {
-    if (e.origin !== location.origin || !e.data || e.data.type !== 'staff3d-ready') return;
-    stReady = true; var w = document.getElementById('kp-st-wait'); if (w) w.hidden = true;
-    if (e.data.q !== stQ) stSend();
+    if (e.origin !== location.origin || !e.data) return;
+    var fr = document.getElementById('kp-st-frame');
+    if (e.data.type === 'staff3d-ready') {
+      if (fr && e.source === fr.contentWindow) { stReady = true; var w = document.getElementById('kp-st-wait'); if (w) w.hidden = true; }
+      if (e.data.q !== stQ && stQ && e.source) e.source.postMessage({type: 'staff3d-q', q: stQ}, location.origin);
+    } else if (e.data.type === 'staff3d-own') {   // свои значения из 3D-конструктора — сохраняются в КП (на суммы не влияют)
+      var h = form.querySelector('[name="st_own"]');
+      if (h && h.value !== e.data.own) { h.value = e.data.own; h.dispatchEvent(new Event('input', {bubbles: true})); }
+    }
   });
+  var stOpen = document.getElementById('kp-st-open');
+  if (stOpen) stOpen.addEventListener('click', function (e) {
+    e.preventDefault(); stWin = window.open(stOpen.href, 'staff3d');
+  });
+  // выбрали веранду или выносы, а длина пустая — подставляем 2 м, чтобы расчёт и 3D сразу обновились
+  form.addEventListener('change', function (e) {
+    if (e.target.name !== 'extension_mode') return;
+    var f = {veranda: 'veranda_length', overhang: 'overhang_length'}[e.target.value];
+    var el = f && form.querySelector('[name="' + f + '"]');
+    if (el && !String(el.value).trim()) el.value = '2';
+  }, true);
   function staff(d) {
     var fr = document.getElementById('kp-st-frame');
     if (!d.staff_q || !fr || d.staff_q === stQ) return;

@@ -11,7 +11,7 @@ DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '
             'extension_mode': 'none', 'extension_side': 'short', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
             'delivery_mode': 'pickup', 'city': '', 'distance': '',
             'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': '',
-            'roof_type': 'gable', 'roof_ver': '1', 'ver_floor': ''}
+            'roof_type': 'gable', 'roof_ver': '1', 'ver_floor': '', 'ver_warm': '', 'st_own': ''}
 WIN_OPTS = (('lf', 'Длинная, спереди'), ('lb', 'Длинная, сзади'), ('sf', 'Короткая, спереди'), ('sb', 'Короткая, сзади'))
 
 
@@ -71,6 +71,7 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 {_radio('extension_mode', p['extension_mode'], [('none', 'Без веранды'), ('veranda', 'Веранда'), ('overhang', 'Только выносы')])}
 <div class="if-side full">{_radio('extension_side', p.get('extension_side') or 'short', [('short', 'Во всю короткую стену'), ('long', 'Во всю длинную стену')])}</div>
 <div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div>
+<div class="if-ver full"><label class="check-row"><input type="checkbox" name="ver_warm" value="1"{' checked' if p.get('ver_warm') else ''}> Под тёплую — 4 венца снизу (входит в строку «Веранда»)</label></div>
 <div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Длина выносов (каждого бревна), м')}</div></div></div></section>
 
 <section class="panel"><header class="ph"><h2>Доставка</h2></header><div class="pb">
@@ -126,7 +127,7 @@ def staff_3d_html(p):
         return f'<div class="if-w{i}"><label>Окно {i}<select name="win{i}">{opts}</select></label></div>'
     return f'''<section class="panel kp-staff3d" id="kp-staff3d"><header class="ph"><h2>3D для нас</h2><span class="muted small">клиент не видит · крутите мышью или пальцем · наведите на деталь — её размер</span><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⤢ На весь экран</a></header><div class="pb st-wrap">
 <div class="kp-3d-frame"><iframe id="kp-st-frame" title="3D для нас" loading="lazy"></iframe><span id="kp-st-wait" class="muted">Появится после расчёта…</span></div>
-<div class="st-side">
+<div class="st-side"><input type="hidden" name="st_own" value="{e(p.get('st_own') or '')}">
 <b class="small">Дверной проём</b>
 {_radio('door', p.get('door', 'short'), [('', 'Без проёма'), ('short', 'На короткой стене'), ('long', 'На длинной стене')])}
 <div class="fields if-door">{_num('door_w', p.get('door_w', ''), 'Ширина проёма, м', '0.05', '0,8')}{_num('door_h', p.get('door_h', ''), 'Высота проёма, м', '0.05', '1,8')}</div>
@@ -183,6 +184,12 @@ body.spec-open #spec{{display:block}}
 .row.b b{{color:#24382b;font-weight:700}} .row.hl{{cursor:pointer}} .row.hl:hover{{background:#f3ead8}}
 .row.hl span::before{{content:'◉ ';color:#d8c39b}} .row.sel{{background:#dcebd3}} .row.sel span::before{{color:#2f8a3a}}
 .note{{margin:10px 14px 16px;font-size:12px;color:#8a7a62}}
+#own{{margin:6px 14px 4px;padding:6px 8px;border:1px solid #e3d5bb;border-radius:8px;background:#fbf4e6;font-size:13px}}
+#own summary{{cursor:pointer;font-weight:600;color:#24382b}} #own .muted{{font-weight:400;color:#8a7a62;font-size:11.5px}}
+#own .og{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;margin:8px 0}} #own .og b{{grid-column:1/-1;font-size:12px;color:#5f7a52;text-transform:uppercase}}
+#own label{{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;font-size:11.5px;color:#7a6c57;min-width:0}}
+#own input{{font:inherit;font-size:13px;width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #d6c6a6;border-radius:6px;background:#fff;min-width:0}}
+#own input.bad{{border-color:#c0583c;background:#fff1ec}} #own input.set{{border-color:#5f7a52;background:#f0f6ea}}
 body.embed .bar{{padding:6px 10px;gap:4px 10px}} body.embed .bar b,body.embed .bar span:last-child{{display:none}} body.embed .tools{{padding:6px 8px;gap:4px}} body.embed .c{{font-size:12px;padding:5px 9px}}
 body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed .hint{{display:none}}
 @media (max-width:859px){{body.embed #spec{{position:absolute;right:0;top:0;bottom:0;width:min(330px,85%);max-height:none;box-shadow:-6px 0 18px rgba(0,0,0,.12);z-index:3}} body.embed .main{{flex-direction:row}}}}
@@ -194,8 +201,22 @@ body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed
 <div class="tools">{chips}<i class="sep"></i>{extra}<i class="sep"></i>{views}</div>
 <div class="main"><div id="v3d"><div id="dims"></div><div id="tip" hidden></div><div id="v3d-msg">Загружаем модель…</div>
 <div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой · наведите на деталь — её размер</div></div>
-<aside id="spec"><h2>Что считаем</h2><div id="spec-body"></div></aside></div>
-<script type="module" src="/static/staff3d.js?v=7"></script></body></html>'''
+<aside id="spec"><h2>Что считаем</h2><details id="own"><summary>Свои значения <span class="muted">— только модель и количество, суммы КП не меняются</span></summary>
+<div class="og"><b>Крыша</b>
+<label>Шаг стропил, м<input data-o="rs" inputmode="decimal" placeholder="0,6"></label>
+<label>Стропил на скат, шт<input data-o="rn" inputmode="numeric" placeholder="авто"></label>
+<label>Сечение стропил, мм<input data-o="rsec" placeholder="50x150"></label>
+<label>Шаг обрешётки, м<input data-o="bs" inputmode="decimal" placeholder="0,35"></label>
+<label>Рядов обрешётки, шт<input data-o="bn" inputmode="numeric" placeholder="авто"></label>
+<label>Сечение обрешётки, мм<input data-o="bsec" placeholder="25x100"></label></div>
+<div class="og"><b>Пол и потолок</b>
+<label>Шаг балок, м<input data-o="js" inputmode="decimal" placeholder="0,6"></label>
+<label>Балок, шт<input data-o="jn" inputmode="numeric" placeholder="авто"></label>
+<label>Сечение балок, мм<input data-o="jsec" placeholder="100x150"></label>
+<label>Доска пола, мм<input data-o="ft" inputmode="numeric" placeholder="40"></label>
+<label>Доска потолка, мм<input data-o="ct" inputmode="numeric" placeholder="25"></label></div>
+<button type="button" class="c" id="own-reset">Сбросить свои</button></details><div id="spec-body"></div></aside></div>
+<script type="module" src="/static/staff3d.js?v=9"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

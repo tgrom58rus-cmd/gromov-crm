@@ -53,6 +53,7 @@ def from_query(q):
     S['ext'] = {'v': 'veranda', 'o': 'overhang'}.get(g('e'), 'none')
     S['vl'] = _f(g('vl'), 2, .5, 6); S['vw'] = _f(g('vw'), 4, .5, 16); S['ol'] = _f(g('ol'), 2, .5, 12)
     S['side'] = 'long' if g('vs') == 'l' else 'short'     # веранда / выносы: по короткой (торец) или по длинной стене
+    S['vwarm'] = str(g('vt')) == '1' and S['ext'] == 'veranda'   # веранда под тёплую: 4 венца снизу (только CRM)
     if str(g('sx')) == '1':      # картинка «для нас» (только CRM): крыша, пол, потолок, проёмы
         S['staff'] = True
         S['sp'] = ''.join(c for c in 'rfc' if c in str(g('sp') or ''))
@@ -63,10 +64,61 @@ def from_query(q):
         S['wins'] = wins[:int(_f(g('wn'), len(wins), 0, 4))]
         S['ww'] = _f(g('ww'), .5, .3, 1.5); S['wh'] = _f(g('wh'), .4, .2, 1.2)
         S['rc'] = {k: str(g(k))[:12] for k in RC_OWN if g(k) not in (None, '')}
+        S['own'] = own_parse(g)                             # свои значения из 3D-конструктора: только модель и количество
         S['rt'] = 's' if g('rt') == 's' else 'g'            # крыша: двускатная / односкатная
         S['rv'] = str(g('rv')) == '1' and S['ext'] == 'veranda'   # крыша и над верандой — одна общая
         S['vf'] = str(g('vf')) == '1' and S['ext'] == 'veranda'   # пол на веранде
     return S
+
+
+# свои значения 3D-конструктора (только CRM, на суммы КП не влияют): шаг (м), количество (шт), сечение (мм), толщина (мм)
+OWN_KEYS = ('rs', 'rn', 'rsec', 'bs', 'bn', 'bsec', 'js', 'jn', 'jsec', 'ft', 'ct')
+OWN_DEF = {'rs': .6, 'rsec': (50, 150), 'bs': .35, 'bsec': (25, 100), 'js': .6, 'jsec': (100, 150), 'ft': 40, 'ct': 25}
+OWN_LIM = {'rs': (.2, 1.5), 'bs': (.05, 1), 'js': (.2, 1.5), 'rn': (2, 80), 'bn': (2, 120), 'jn': (2, 80), 'ft': (15, 80), 'ct': (10, 60)}
+
+
+def _sec(v):
+    import re
+    m = re.fullmatch(r'\s*(\d{2,3})\s*[xх×*]\s*(\d{2,3})\s*', str(v or '').lower())
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2))
+    return (a, b) if 10 <= a <= 400 and 10 <= b <= 400 else None
+
+
+def own_parse(g):
+    o = {}
+    for k in OWN_KEYS:
+        v = g(k)
+        if v in (None, ''):
+            continue
+        if k.endswith('sec'):
+            sv = _sec(v)
+            if sv:
+                o[k] = sv
+            continue
+        try:
+            x = float(str(v).replace(',', '.'))
+        except ValueError:
+            continue
+        lo, hi = OWN_LIM[k]
+        if math.isfinite(x) and lo <= x <= hi:
+            o[k] = int(round(x)) if k in ('rn', 'bn', 'jn', 'ft', 'ct') else round(x, 2)
+    return o
+
+
+def own_query(o):
+    """Свои значения → хвост ссылки в постоянном порядке (такой же собирает 3D-страница)."""
+    out = []
+    for k in OWN_KEYS:
+        if k in (o or {}):
+            v = o[k]
+            out.append((k, f'{v[0]}x{v[1]}' if k.endswith('sec') else ('%g' % v)))
+    return out
+
+
+def own(S, k):
+    return (S.get('own') or {}).get(k, OWN_DEF.get(k))
 
 
 def from_result(r):
@@ -80,7 +132,7 @@ def from_result(r):
                 R=float(g('ridge') or 0), d=g('D') or g('diameter') or '20-25', cut=g('cut_style') if g('cut_style') in CUT_CODE else 'чаша',
                 flat=bool(g('flat_crown')), part=part, part2='same' if g('partitions2', True) else 'none', ext=ext,
                 vl=float(g('veranda_length') or 2), vw=float(g('veranda_width') or 4), ol=float(g('overhang_length') or 2),
-                side='long' if g('extension_side') == 'long' else 'short')
+                side='long' if g('extension_side') == 'long' else 'short', vwarm=bool(g('veranda_warm')))
 
 
 def to_query(S):
@@ -97,6 +149,8 @@ def to_query(S):
             q['p2'] = 'n'
     if S['ext'] == 'veranda':
         q.update(e='v', vl=m(S['vl']))   # ширина веранды = длина выбранной стены
+        if S.get('vwarm'):
+            q['vt'] = 1
     elif S['ext'] == 'overhang':
         q.update(e='o', ol=m(S['ol']))
     if S['ext'] in ('veranda', 'overhang') and S.get('side') == 'long':
@@ -135,6 +189,7 @@ def build_logs(S):
     extX, extZ = (0, ext) if lng else (ext, 0)
     flat = bool(S['flat']); emax = .66 if wild else e
     rel = emax + .3     # выпуск верхнего венца коротких стен под стропила
+    vrows = (0, 1, 2, 3, n - 1) if ver and S.get('vwarm') else (0, n - 1)   # венцы веранды: низ (+3 под тёплую) и верх
     out = []
 
     def add(length, rs, axis, x, y, z, kind='wall', course=0):
@@ -146,7 +201,7 @@ def build_logs(S):
             x0, x1 = -A / 2 - end_len(i, 0, 0), A / 2 + end_len(i, 1, 0)
             if oh and not lng and i == n - 1:
                 x1 = A / 2 + max(e, ol)
-            if full and not lng and i in (0, n - 1):
+            if full and not lng and i in vrows:
                 x1 = A / 2 + vl + (rel if i == n - 1 else e)
             if flat and i == 0:
                 add(x1 - x0, 1.06, 'x', (x0 + x1) / 2, r * .8, z, 'crown', i)
@@ -159,7 +214,7 @@ def build_logs(S):
                 z0, z1 = -B / 2 - rel, B / 2 + rel
             if oh and lng and i == n - 1:
                 z1 = B / 2 + max(rel, ol)
-            if full and lng and i in (0, n - 1):
+            if full and lng and i in vrows:
                 z1 = B / 2 + vl + (rel if i == n - 1 else e)
             if flat and i == 0:
                 add(z1 - z0, 1.3, 'z', x, r * 1.05, (z0 + z1) / 2, 'crown', i)
@@ -193,10 +248,10 @@ def build_logs(S):
         zf = B / 2 + vl
         if not full:
             for x in (-vw / 2, vw / 2):
-                for i in (0, n - 1):
+                for i in vrows:
                     o = rel if i == n - 1 else e
                     add(vl + o + r, 1, 'z', x, yS(i), B / 2 - r + (vl + o + r) / 2, 'ver', i)
-        for i in (0, n - 1):
+        for i in vrows:
             add(vw + 2 * (rel if i == n - 1 else e), 1, 'x', 0, yL(i), zf, 'ver', i)
         for x in (-vw / 2, vw / 2):
             add(yL(n - 1), .9, 'y', x, yL(n - 1) / 2, zf, 'ver', 0)
@@ -204,10 +259,10 @@ def build_logs(S):
         xf = A / 2 + vl
         if not full:
             for z in (-vw / 2, vw / 2):
-                for i in (0, n - 1):   # верхние брёвна веранды — тоже выпуск под стропила
+                for i in vrows:   # верхние брёвна веранды — тоже выпуск под стропила
                     o = rel if i == n - 1 else e
                     add(vl + o + r, 1, 'x', A / 2 - r + (vl + o + r) / 2, yL(i), z, 'ver', i)
-        for i in (0, n - 1):
+        for i in vrows:
             add(vw + 2 * (rel if i == n - 1 else e), 1, 'z', xf, yS(i), 0, 'ver', i)
         for z in (-vw / 2, vw / 2):
             add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
@@ -371,15 +426,18 @@ def _boards(S, info, view):
         M.append(_obox((c[0], c[1] + lift, c[2]), u, v, w, hu, hv, hw, kind, .92 + rnd.random() * .14))
         G.append('roof' if kind in ('rafter', 'batten') else grp[0])
         info.setdefault('blens', []).append(2 * hu)
+        info.setdefault('bvols', []).append(8 * hu * hv * hw)
 
     yL = lambda i: r + i * p
     inA, inB = A - .12, B - .12                       # внутри стен (концы прячутся в брёвнах)
-    nb = math.ceil(A / .6 - 1e-9) + 1
-    bx = [-A / 2 + .2 + i * (A - .4) / (nb - 1) for i in range(nb)]
+    js, (jw, jh) = own(S, 'js'), [x / 1000 for x in own(S, 'jsec')]
+    ft, ct = own(S, 'ft') / 1000, own(S, 'ct') / 1000
+    nb = own(S, 'jn') or math.ceil(A / js - 1e-9) + 1
+    bx = [-A / 2 + .2 + i * (A - .4) / max(1, nb - 1) for i in range(nb)]
 
     def beams(yc):
         for x in bx:
-            box((x, yc, 0), Z, Y, X, inB / 2, .075, .05, 'beam')
+            box((x, yc, 0), Z, Y, X, inB / 2, jh / 2, jw / 2, 'beam')
 
     def deck(ytop, th, x0, x1):
         k = max(1, int(inB / .156))
@@ -391,24 +449,24 @@ def _boards(S, info, view):
     yf = yL(1)                                         # верх пола — на уровне второго венца
     grp[0] = 'floor'
     if 'f' in parts:
-        beams(yf - .04 - .075)
-        deck(yf, .04, -inA / 2, inA / 2)
+        beams(yf - ft - jh / 2)
+        deck(yf, ft, -inA / 2, inA / 2)
     yc_top = yL(n - 1) + r                             # потолок — на верхнем венце длинных стен
     half = view == 'top'
     grp[0] = 'ceiling'
     if 'c' in parts:
-        beams(yc_top - .075)
-        deck(yc_top + .025, .025, -inA / 2, 0 if half else inA / 2)
+        beams(yc_top - jh / 2)
+        deck(yc_top + ct, ct, -inA / 2, 0 if half else inA / 2)
     if info.get('two'):                                # перекрытие между этажами: пол 2 этажа сверху, потолок 1 этажа снизу
         y2 = yL(n1) + r * .2
         grp[0] = 'floor'
         if 'f' in parts or 'c' in parts:
-            beams(y2 - .04 - .075)
+            beams(y2 - ft - jh / 2)
         if 'f' in parts:
-            deck(y2, .04, -inA / 2, inA / 2)
+            deck(y2, ft, -inA / 2, inA / 2)
         grp[0] = 'ceiling'
         if 'c' in parts:
-            deck(y2 - .04 - .15, .025, -inA / 2, inA / 2)
+            deck(y2 - ft - jh, ct, -inA / 2, inA / 2)
     if S.get('vf') and 'f' in parts:                    # пол веранды: балки поперёк, доска 40 мм вдоль стены
         vl = S['vl']; ytop = yL(0) + r * .6
         lng = S.get('side') == 'long'
@@ -419,24 +477,26 @@ def _boards(S, info, view):
         run = (xb - xa) if lng else (zb - za)            # вдоль стены
         dep = (zb - za) if lng else (xb - xa)            # глубина веранды
         U, V = (X, Z) if lng else (Z, X)
-        nvb = math.ceil(run / .6 - 1e-9) + 1
+        nvb = math.ceil(run / js - 1e-9) + 1
         grp[0] = 'floor'
         for i in range(nvb):
             t = -run / 2 + .1 + i * (run - .2) / max(1, nvb - 1)
-            c = ((xa + xb) / 2 + (t if lng else 0), ytop - .04 - .075, (za + zb) / 2 + (0 if lng else t))
-            box(c, V, Y, U, dep / 2, .075, .05, 'beam')
+            c = ((xa + xb) / 2 + (t if lng else 0), ytop - ft - jh / 2, (za + zb) / 2 + (0 if lng else t))
+            box(c, V, Y, U, dep / 2, jh / 2, jw / 2, 'beam')
             info.setdefault('bver', {})[len(M) - 1] = 1
         k = max(1, int(dep / .156)); wd = dep / k
         for j in range(k):
             t = -dep / 2 + (j + .5) * wd
-            c = ((xa + xb) / 2 + (0 if lng else t), ytop - .02, (za + zb) / 2 + (t if lng else 0))
-            box(c, U, Y, V, run / 2, .02, wd / 2 - .003, 'board')
+            c = ((xa + xb) / 2 + (0 if lng else t), ytop - ft / 2, (za + zb) / 2 + (t if lng else 0))
+            box(c, U, Y, V, run / 2, ft / 2, wd / 2 - .003, 'board')
             info['bver'][len(M) - 1] = 1
     if 'r' in parts and view != 'top':
         over = S.get('ro', .5)
         x0, x1, z0, z1, hr = roof_box(S, A, B)
         Lr, Wr, xc, zc = x1 - x0, z1 - z0, (x0 + x1) / 2, (z0 + z1) / 2
-        npairs = math.ceil(Lr / .6 - 1e-9) + 1
+        rs, (rw, rh_) = own(S, 'rs'), [x / 1000 for x in own(S, 'rsec')]
+        bs, (bt, bw) = own(S, 'bs'), [x / 1000 for x in own(S, 'bsec')]
+        npairs = own(S, 'rn') or math.ceil(Lr / rs - 1e-9) + 1
         if S.get('rt') == 's':                           # односкатная: высокая сторона сзади (−Z), вниз к лицу и веранде
             k = hr / Wr
             dn = _normalize(np.array([0, -hr, Wr])); nr = _normalize(np.array([0, Wr, hr]))
@@ -450,14 +510,14 @@ def _boards(S, info, view):
             slopes = [(ridge, _normalize(np.array([0, -hr, sg * hs])), _normalize(np.array([0, hs, sg * hr]))) for sg in (1, -1)]
         for st, dn, nr in slopes:
             for i in range(npairs):
-                x = x0 + i * Lr / (npairs - 1)
-                c = st + dn * Ltot / 2 + nr * .075 + np.array([x, 0, 0])
-                box(c, dn, nr, X, Ltot / 2, .075, .025, 'rafter')
-            rows = math.ceil(Ltot / .35 - 1e-9) + 1
+                x = x0 + i * Lr / max(1, npairs - 1)
+                c = st + dn * Ltot / 2 + nr * rh_ / 2 + np.array([x, 0, 0])
+                box(c, dn, nr, X, Ltot / 2, rh_ / 2, rw / 2, 'rafter')
+            rows = own(S, 'bn') or math.ceil(Ltot / bs - 1e-9) + 1
             for j in range(rows):
-                t = .06 + j * (Ltot - .12) / (rows - 1)
-                c = st + dn * t + nr * (.15 + .0125) + np.array([xc, 0, 0])
-                box(c, X, nr, dn, Lr / 2 + over, .0125, .05, 'batten')
+                t = .06 + j * (Ltot - .12) / max(1, rows - 1)
+                c = st + dn * t + nr * (rh_ + bt / 2) + np.array([xc, 0, 0])
+                box(c, X, nr, dn, Lr / 2 + over, bt / 2, bw / 2, 'batten')
         info['roof_top'] = top + hr + (over * hr / Wr if S.get('rt') == 's' else 0) + .2
     return M
 
@@ -900,6 +960,9 @@ def staff_from(r, p):
         if g(k):
             q[k] = g(k)
     from urllib.parse import parse_qsl
+    for k, v in parse_qsl(g('st_own')):          # свои значения 3D-конструктора (скрытое поле формы КП)
+        if k in OWN_KEYS:
+            q[k] = v
     full = dict(parse_qsl(to_query(S)))
     full.update({k: ('%g' % v if isinstance(v, float) else v) for k, v in q.items() if v != ''})
     return from_query(full)
@@ -912,7 +975,7 @@ def staff_query(S):
     for k, v in (('rt', 's' if S.get('rt') == 's' else ''), ('rv', '1' if S.get('rv') else ''), ('vf', '1' if S.get('vf') else '')):
         if v:
             q[k] = v
-    return to_query(S) + '&' + urlencode(q)
+    return to_query(S) + '&' + urlencode(list(q.items()) + own_query(S.get('own')))
 
 
 @lru_cache(maxsize=16)
@@ -937,7 +1000,9 @@ def staff_bits(S):
     if 'r' in S.get('sp', ''):
         bits.append(('односкатная' if S.get('rt') == 's' else 'двускатная') + (' с верандой' if S.get('rv') else ''))
     if S['ext'] == 'veranda':
-        bits.append(f"веранда {m(S['vl'])} м" + (' с полом' if S.get('vf') else ''))
+        bits.append(f"веранда {m(S['vl'])} м" + (' под тёплую' if S.get('vwarm') else '') + (' с полом' if S.get('vf') else ''))
+    if S.get('own'):
+        bits.append('свои значения')
     if S.get('door'):
         bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м · {'длинная' if S['door'] == 'l' else 'короткая'} стена")
     else:
@@ -967,6 +1032,8 @@ def staff_mesh(S):
     lens = [ln for ln, *_ in logs] + [0] * (len(meshes) - len(logs) - len(bm)) + binfo.get('blens', [])
     b0 = len(meshes) - len(bm)
     vset = {b0 + j for j in binfo.get('bver', {})}
+    vols = [0.0] * b0 + binfo.get('bvols', [])
+    sec = lambda k: '×'.join(str(x) for x in own(S, k))
     m_ = lambda v, d=2: (('%.' + str(d) + 'f') % v).rstrip('0').rstrip('.').replace('.', ',')
     LOGN = {'wall': 'Бревно стены', 'crown': 'Первый венец в плоскость', 'gable': 'Бревно фронтона', 'part': 'Бревно перегородки', 'ver': 'Бревно веранды'}
     tags, labels, tag_i, lab_i = [], [], {}, {}
@@ -985,12 +1052,12 @@ def staff_mesh(S):
             if i in vset:
                 g, where = 'vfloor', 'пола веранды'
             if kind == 'rafter':
-                return 'rafter', f'Стропило 50×150 · {m_(L_)} м'
+                return 'rafter', f"Стропило {sec('rsec')} · {m_(L_)} м"
             if kind == 'batten':
-                return 'batten', f'Обрешётка 25×100 · {m_(L_)} м'
+                return 'batten', f"Обрешётка {sec('bsec')} · {m_(L_)} м"
             if kind == 'beam':
-                return 'beam-' + g, f'Балка {where} 100×150 · {m_(L_)} м'
-            return 'board-' + g, f"Доска {where} {'25' if g == 'ceiling' else '40'} мм · {m_(L_)} м"
+                return 'beam-' + g, f"Балка {where} {sec('jsec')} · {m_(L_)} м"
+            return 'board-' + g, f"Доска {where} {own(S, 'ct') if g == 'ceiling' else own(S, 'ft')} мм · {m_(L_)} м"
         if kind == 'ver' and np.ptp(P[:, 1]) > 1:
             return 'ver', f'Столб веранды · {m_(L_)} м'
         return kind, f'{LOGN.get(kind, "Бревно")} · {m_(L_)} м'
@@ -1015,7 +1082,8 @@ def staff_mesh(S):
         tg, lb = describe(mi, kind, g, P)
         el = (sum(len(x) for x in Ts), off, idx(tags, tag_i, tg), idx(labels, lab_i, lb))
         elems.setdefault(g, []).append(el)
-        stat = stats.setdefault(tg, [0, 0.0, set()]); stat[0] += 1; stat[1] += lens[mi]; stat[2].add(round(lens[mi], 2))
+        stat = stats.setdefault(tg, [0, 0.0, set(), 0.0]); stat[0] += 1; stat[1] += lens[mi]; stat[2].add(round(lens[mi], 2))
+        stat[3] += vols[mi] if mi < len(vols) else 0
         Ps.append(P); Ns.append(N); Cs.append(col); Ts.append(t + off)
         acc[g] = (Ps, Ns, Cs, Ts, off + len(P))
     head = {'groups': [], 'A': info['A'], 'B': info['B'], 'top': info['top'] + lift, 'lift': lift,
@@ -1063,7 +1131,7 @@ def _dims(S, info, lift):
         d.append({'t': (f"дверь {_num(w)} × {_num(S['dh'])}" if k == 'door' else f"окно {_num(w)} × {_num(S['wh'])}"), 'p': p, 'op': 1})
     if S['ext'] == 'veranda':
         lng = S.get('side') == 'long'
-        d.append({'t': f"веранда {_num(S['vl'])} × {_num(float(A if lng else B))} м",
+        d.append({'t': f"веранда {_num(S['vl'])} × {_num(float(A if lng else B))} м" + (' · под тёплую' if S.get('vwarm') else ''),
                   'p': [0, lift + .1, B / 2 + S['vl'] / 2] if lng else [A / 2 + S['vl'] / 2, lift + .1, 0]})
     elif S['ext'] == 'overhang':
         d.append({'t': f"выносы {_num(S['ol'])} м", 'p': [0, top + .3, B / 2 + S['ol'] / 2] if S.get('side') == 'long' else [A / 2 + S['ol'] / 2, top + .3, 0]})
@@ -1081,7 +1149,7 @@ def _spec(S, info, stats):
         st = stats.get(tag)
         if not st:
             return None
-        n, tot, ls = st
+        n, tot, ls = st[:3]
         each = (' × ' + _num(next(iter(ls))) + ' м') if len(ls) == 1 else ''
         if unit == 'рядов':
             unit = 'ряд' if n % 10 == 1 and n % 100 != 11 else 'ряда' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'рядов'
@@ -1128,23 +1196,28 @@ def _spec(S, info, stats):
             {'t': 'Подъём / свес' if R['shed'] else 'Конёк / свес', 'v': f"{_num(R['rise'])} м / {_num(R['over'])} м"},
             {'t': 'Кровельные работы', 'v': (rub(R['roof_cost']) + ' (своя сумма)') if R['roof_own'] else f"{_num(R['area'])} м² × {_num(R['rate'])} ₽ = {rub(R['roof_cost'])}", 'b': 1}]
     if 'r' in sp:
-        rows += [{'t': 'Стропила 50×150', 'v': cnt('rafter'), 'hl': ['rafter']},
-                 {'t': 'Обрешётка 25×100', 'v': cnt('batten', 'рядов'), 'hl': ['batten']}]
+        rows += [{'t': 'Стропила ' + '×'.join(map(str, own(S, 'rsec'))), 'v': cnt('rafter'), 'hl': ['rafter']},
+                 {'t': 'Обрешётка ' + '×'.join(map(str, own(S, 'bsec'))), 'v': cnt('batten', 'рядов'), 'hl': ['batten']}]
     if R['cover']:
         rows.insert(0, {'t': 'Над чем', 'v': R['cover'] + f" · {_num(R['roof_L'])} × {_num(R['roof_W'])} м"})
     sec.append({'h': 'Крыша · ' + R['type_name'], 'rows': rows, 'g': 'roof'})
     for g, h in (('floor', 'Пол'), ('ceiling', 'Потолок')):
         if (g[0] if g == 'floor' else 'c') not in sp:
             continue
-        rows = [{'t': 'Балки 100×150', 'v': cnt('beam-' + g), 'hl': ['beam-' + g]},
-                {'t': 'Доска ' + ('40 мм' if g == 'floor' else '25 мм'), 'v': cnt('board-' + g), 'hl': ['board-' + g]}]
+        rows = [{'t': 'Балки ' + '×'.join(map(str, own(S, 'jsec'))), 'v': cnt('beam-' + g), 'hl': ['beam-' + g]},
+                {'t': f"Доска {own(S, 'ft') if g == 'floor' else own(S, 'ct')} мм", 'v': cnt('board-' + g), 'hl': ['board-' + g]}]
         if g == 'floor' and stats.get('board-vfloor'):
             rows += [{'t': 'Веранда: балки', 'v': cnt('beam-vfloor'), 'hl': ['beam-vfloor']},
-                     {'t': 'Веранда: доска 40 мм', 'v': cnt('board-vfloor'), 'hl': ['board-vfloor']}]
+                     {'t': f"Веранда: доска {own(S, 'ft')} мм", 'v': cnt('board-vfloor'), 'hl': ['board-vfloor']}]
         sec.append({'h': h, 'rows': [x for x in rows if x['v']], 'g': g})
     rows = [{'t': {'крыша': 'Крыша', 'пол': 'Пол', 'потолок': 'Потолок'}[x['name']], 'v': f"{_num(x['m3'])} м³" + (' (своё)' if x['own'] else ''),
              'hl': {'roof': ['rafter', 'batten'], 'floor': ['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor'], 'ceiling': ['beam-ceiling', 'board-ceiling']}[x['key']]}
             for x in R['groups'] if x['on']]
+    vol = lambda *tags: sum(stats.get(t, [0, 0, 0, 0.0])[3] for t in tags)
+    mv = [(n_, vol(*t_)) for n_, t_ in (('крыша', ('rafter', 'batten')), ('пол', ('beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor')),
+                                         ('потолок', ('beam-ceiling', 'board-ceiling'))) if vol(*t_)]
+    if mv:
+        rows.append({'t': 'По деталям модели', 'v': ' · '.join(f'{n_} {_num(v_)}' for n_, v_ in mv) + f' = {_num(sum(v_ for _, v_ in mv))} м³ (для сверки, в сумму не входит)'})
     rows.append({'t': 'Итого', 'v': f"{_num(R['m3'])} м³ ({R['m3_src']}) × {_num(R['lumber_price'])} ₽ = {rub(R['lumber_cost'])}"
                  + (' · своя сумма' if R['lumber_own'] else ''), 'b': 1})
     sec.append({'h': 'Пиломатериалы', 'rows': rows})

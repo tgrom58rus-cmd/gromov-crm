@@ -159,7 +159,8 @@ def _params(r):
             *([('Вид рубки', CUT_STYLES[r['cut_style']])] if r.get('cut_style') in CUT_STYLES else []),
             ('Перегородки', (f"{r['partition_count']} шт. · {partition_label(r['partition_count'], r['L'], r['W'])}" if r.get('partition_count') else f"{_m(r['partition_length'])} м") if r.get('partitions') else 'нет')]
     if r.get('veranda_length'):
-        rows.append(('Веранда', f"{_m(r['veranda_length'])} × {_m(r['veranda_width'])} м, {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"))
+        rows.append(('Веранда', f"{_m(r['veranda_length'])} × {_m(r['veranda_width'])} м, {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"
+                     + (', под тёплую — 4 венца снизу' if r.get('veranda_warm') else '')))
     elif r.get('overhang_length'):
         rows.append(('Выносы', f"{_m(r['overhang_length'])} м (каждое бревно), {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"))
     else:

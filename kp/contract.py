@@ -197,7 +197,8 @@ def spec_line(r, data):
         else:
             parts.append('без перегородок')
         if r.get('veranda_length'):
-            parts.append(f"рубленая веранда {_m(r['veranda_length'])} × {_m(r['veranda_width'])} м {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены")
+            parts.append(f"рубленая веранда {_m(r['veranda_length'])} × {_m(r['veranda_width'])} м {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"
+                         + (' под тёплую (4 венца снизу)' if r.get('veranda_warm') else ''))
         elif r.get('overhang_length'):
             parts.append(f"выносы {_m(r['overhang_length'])} м (длина каждого бревна) {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены")
         parts.append('первый венец в плоскость' if r.get('flat_crown') else 'первый венец обычный')
