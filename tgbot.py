@@ -7,6 +7,7 @@ import json
 import html
 import logging
 import os
+import re
 from datetime import datetime
 
 from aiogram import Bot, Dispatcher, F
@@ -192,22 +193,87 @@ def _avito_note(m):
     return '\n'.join(x for x in ('Сообщение с Авито (почта)' + (f' · {head}' if head else ''), m.get('text') or m.get('subject') or '') if x)
 
 
+AVITO_SAME_TALK = 24 * 3600     # сообщения одного разговора в течение суток — не новое обращение, а продолжение
+
+
+def _avito_key(m):
+    """Чем узнать того же человека в следующих письмах: прямая ссылка на чат, иначе «имя + объявление»."""
+    link = avito_mail.chat_key(m.get('link'))
+    if link:
+        return 'amk:' + link.rstrip('/')
+    who = re.sub(r'\s+', ' ', (m.get('sender') or '').strip().lower()) or '?'    # «?» — имени в письме нет
+    return 'amk:' + who + '|' + re.sub(r'\s+', ' ', (m.get('item') or '').strip().lower())
+
+
+def _avito_find(m):
+    link = avito_mail.chat_key(m.get('link'))
+    cl = db.find_by_avito(link) if link else None
+    key = _avito_key(m)
+    if not cl and key:
+        cid = db.meta_get(key)
+        cl = db.client(int(cid)) if cid and str(cid).isdigit() else None
+        if cl and key.startswith('amk:?|') and not (cl['last_lead'] and db.now() - float(cl['last_lead']) < 3600):
+            cl = None        # без имени и ссылки узнаём человека только в течение часа, дальше — новая карточка
+    return cl, key
+
+
+def _avito_card_link(m):
+    """Ссылка для кнопки «Чат на Авито» в карточке: прямая на чат; если в письме её нет — ссылка из письма (не общая папка)."""
+    link = avito_mail.chat_key(m.get('link'))
+    if link:
+        return link
+    raw = (m.get('link') or '').strip()
+    return raw if raw.startswith('https://') and raw.rstrip('/') != avito_mail.INBOX_URL and len(raw) < 500 else ''
+
+
 async def avito_notify(bot, m):
-    """Одно письмо → сотрудникам. Если чат уже привязан к клиенту — сообщение сразу ложится в его историю."""
+    """Одно письмо «новое сообщение» → лид в CRM сразу (без кнопки «Добавить»).
+    Новый человек — новая карточка в «Новых» (источник Авито, ссылка на чат, текст в истории).
+    Уже есть в CRM — сообщение ложится в историю его карточки."""
     link = m.get('link') or avito_mail.INBOX_URL
-    cl = db.find_by_avito(avito_mail.chat_key(link)) if avito_mail.chat_key(link) else None
-    if cl:
-        db.add_avito_lead(cl['id'], None, _avito_note(m), False)
-    n = int(db.meta_get('am_seq', '0')) + 1
-    db.meta_set('am_seq', n)
-    db.meta_set(f'am:{n}', json.dumps(m, ensure_ascii=False))
+    cl, key = _avito_find(m)
     db.meta_set('avito_last', json.dumps({'t': db.now(), 'subject': m.get('subject', '')}, ensure_ascii=False))
-    rows = [[('💬 Открыть чат на Авито', link)]]
-    rows.append([('Открыть клиента в CRM', url(f'/c/{cl["id"]}'))] if cl else [('➕ Добавить в CRM', f'am:{n}')])
-    owner = db.user(cl['owner_id']) if cl and cl['owner_id'] else None
+    if cl:
+        same_talk = cl['last_lead'] and db.now() - float(cl['last_lead']) < AVITO_SAME_TALK
+        if same_talk:
+            db.add_avito_msg(cl['id'], m.get('text') or m.get('subject') or '')
+        else:
+            db.add_avito_lead(cl['id'], None, _avito_note(m), False)
+        if key and not db.meta_get(key):
+            db.meta_set(key, cl['id'])
+        if not cl['avito_link'] and _avito_card_link(m):
+            db.update_client(cl['id'], None, avito_link=_avito_card_link(m))
+        cl = db.client(cl['id'])
+        head = '💬 <b>Сообщение на Авито</b>' if same_talk else '🔁 <b>Повторное обращение · Авито</b>'
+        is_new = False
+    else:
+        name = m.get('sender') or 'Клиент с Авито'
+        cid = db.create_client(name, '', 'avito', None, None, '', m.get('item', ''), '')
+        if _avito_card_link(m):
+            db.update_client(cid, None, avito_link=_avito_card_link(m))
+        db.add_avito_lead(cid, None, _avito_note(m), True)
+        if key:
+            db.meta_set(key, cid)
+        db.meta_set('last_lead', db.now())
+        cl = db.client(cid)
+        head = '🆕 <b>Новая заявка · Авито</b>'
+        is_new = True
+    lines = [head, client_line(cl) + (f' · «{html.escape(m["item"])}»' if m.get('item') else '')]
+    if m.get('text'):
+        lines.append('<blockquote>' + html.escape(m['text'][:700]) + '</blockquote>')
+    elif m.get('subject'):
+        lines.append(html.escape(m['subject']))
+    owner = db.user(cl['owner_id']) if cl['owner_id'] else None
+    if owner:
+        lines.append(f'Ответственный: {html.escape(owner["name"])}')
+    elif is_new:
+        lines.append('<i>Уже в воронке CRM, в «Новых»</i>')
+    rows = [[('✋ Взял в работу', f'take:{cl["id"]}')] if not owner else [],
+            [('💬 Открыть чат на Авито', link)],
+            [('Открыть клиента в CRM', url(f'/c/{cl["id"]}'))]]
     targets = [owner] if owner and owner['tg_chat'] else db.tg_users()
     for u in targets:
-        await send(bot, u['tg_chat'], _avito_text(m, cl), kb(rows))
+        await send(bot, u['tg_chat'], '\n'.join(lines), kb(rows))
 
 
 async def _avito_admins(bot, text, markup=None):

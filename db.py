@@ -294,6 +294,13 @@ def add_avito_lead(cid, user_id, chat_text, is_new):
         c.execute('UPDATE clients SET last_lead=?, leads=COALESCE(leads,0)+1, updated=? WHERE id=?', (now(), now(), cid))
 
 
+def add_avito_msg(cid, chat_text):
+    """Следующее сообщение в уже начатом разговоре на Авито: только в историю, без счётчика обращений."""
+    with conn() as c:
+        text = (chat_text or '').strip()
+        event(c, cid, None, 'avito', '💬 Сообщение · Авито' + (':\n' + text[:4000] if text else ''))
+
+
 def update_client(cid, user_id, **fields):
     allowed = {'name', 'phone', 'source', 'owner_id', 'amount', 'city', 'object', 'comment', 'lost_reason', 'max_link', 'avito_link'}
     fields = {k: v for k, v in fields.items() if k in allowed}
