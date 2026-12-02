@@ -463,14 +463,16 @@ async def kp_staff_bin(request):
     S = render3d.from_query(request.query)
     if not S.get('staff'):
         raise web.HTTPBadRequest()
+    gz = 'gzip' in request.headers.get('Accept-Encoding', '')
     try:
-        data = await asyncio.to_thread(render3d.staff_mesh_bytes, S)
+        data = await asyncio.to_thread(render3d.staff_mesh_gz if gz else render3d.staff_mesh_bytes, S)
     except Exception:
         log.exception('staff3d.bin failed')
         raise web.HTTPInternalServerError()
-    resp = web.Response(body=data, content_type='application/octet-stream', headers={'Cache-Control': 'private, max-age=86400'})
-    resp.enable_compression()
-    return resp
+    hd = {'Cache-Control': 'private, max-age=86400', 'Vary': 'Accept-Encoding'}
+    if gz:
+        hd['Content-Encoding'] = 'gzip'
+    return web.Response(body=data, content_type='application/octet-stream', headers=hd)
 
 
 async def kp_model_png(request):

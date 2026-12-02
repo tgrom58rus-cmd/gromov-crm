@@ -1142,6 +1142,17 @@ def staff_mesh_bytes(S):
     return _mesh_cached(staff_query(S))
 
 
+@lru_cache(maxsize=24)
+def _mesh_gz(query):
+    import gzip
+    return gzip.compress(_mesh_cached(query), 6, mtime=0)
+
+
+def staff_mesh_gz(S):
+    """Та же геометрия, сжатая один раз (~0,9 МБ → ~0,2 МБ) — повторные открытия без пересжатия."""
+    return _mesh_gz(staff_query(S))
+
+
 def result_png(r, width=1200, height=800):
     """PNG 3D-модели по результату расчёта (одна и та же картинка для бота, PDF и CRM — из кэша)."""
     return png(from_result(r), width, height)
