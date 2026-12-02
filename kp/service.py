@@ -15,7 +15,7 @@ VALID_DAYS = 3
 
 LABELS = {'length': 'Длина', 'width': 'Ширина', 'height': 'Высота 1 этажа', 'height2': 'Высота 2 этажа', 'ridge': 'Фронтоны',
           'partition_length': 'Длина перегородок', 'veranda_length': 'Длина веранды', 'veranda_width': 'Ширина веранды',
-          'overhang_length': 'Длина выносов', 'distance': 'Расстояние'}
+          'overhang_length': 'Длина выносов (каждого бревна)', 'distance': 'Расстояние'}
 
 
 def _f(params, key, default=0.0, field=None):
@@ -60,7 +60,8 @@ def calculate(p):
     r = calc_banya(L, W, H, ridge, D, vl, vw, partitions=partitions, partition_length=plen, extension_mode=ext,
                    overhang_length=ol, flat_crown=p.get('flat_crown') in ('1', 'on', True, 'true'), delivery_mode=mode,
                    city=city, distance=distance, floors=floors, height2=H2,
-                   partitions2=(p.get('partitions2', 'same') != 'none') if floors == 2 else True)
+                   partitions2=(p.get('partitions2', 'same') != 'none') if floors == 2 else True,
+                   extension_side='long' if (ext != 'none' and p.get('extension_side') == 'long') else 'short')
     r['project_type'] = kind
     if pc:
         r['partition_count'] = pc
@@ -87,6 +88,10 @@ def object_line(r):
     s += ', d ' + DIAMETER_LABELS.get(r['D'], r['D'])
     if r.get('veranda_length'):
         s += f", веранда {pdf_quote._m(r['veranda_length'])}×{pdf_quote._m(r['veranda_width'])}"
+    elif r.get('overhang_length'):
+        s += f", выносы {pdf_quote._m(r['overhang_length'])} м"
+    if r.get('extension_side') == 'long' and (r.get('veranda_length') or r.get('overhang_length')):
+        s += ' по длинной стене'
     return s
 
 
@@ -118,9 +123,9 @@ def client_text(r, items, client_name='', valid_until='', model_url='', note='')
     if r.get('ridge'):
         spec.append('рубленые фронтоны')
     if r.get('veranda_length'):
-        spec.append(f"веранда {_mm(r['veranda_length'])}×{_mm(r['veranda_width'])} м")
+        spec.append(f"веранда {_mm(r['veranda_length'])}×{_mm(r['veranda_width'])} м" + (' у длинной стены' if r.get('extension_side') == 'long' else ''))
     elif r.get('overhang_length'):
-        spec.append('выносы')
+        spec.append(f"выносы {_mm(r['overhang_length'])} м" + (' у длинной стены' if r.get('extension_side') == 'long' else ''))
 
     def amt(a):
         return ('−' if a < 0 else '') + f'{abs(int(a)):,}'.replace(',', ' ') + ' ₽'

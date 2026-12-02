@@ -59,6 +59,7 @@ def build(params, variant=1):
     two = int(r.get('floors', 1)) == 2
     ver = f'{_m(r["veranda_length"])}×{_m(r["veranda_width"])}' if r.get('veranda_length') else ''
     ovh = _m(r['overhang_length']) if r.get('overhang_length') else ''
+    sd = ' у длинной стены' if r.get('extension_side') == 'long' else ''
     price = int(round(r['total']))
 
     # ---- заголовки (Авито: до 50 символов)
@@ -87,9 +88,9 @@ def build(params, variant=1):
     if pt:
         spec.append(pt[:1].upper() + pt[1:] + (' (на обоих этажах)' if two and r.get('partitions2') else ''))
     if ver:
-        spec.append(f'Веранда {ver} м')
+        spec.append(f'Веранда {ver} м{sd}')
     if ovh:
-        spec.append(f'Выносы под навес — {ovh} м')
+        spec.append(f'Выносы под навес — {ovh} м{sd}')
     if r.get('flat_crown'):
         spec.append('Первый венец в плоскость')
     spec.append('Сборка сруба')

@@ -37,20 +37,23 @@ def parse_number(value,field):
         raise ValueError(f'Введите число {"больше 0" if field in ("length","width","height","height2") else "от 0"} до {LIMITS[field]}. Можно использовать запятую.') from None
 def rub(n):return int(Decimal(str(n)).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 def fmt(n):return f'{rub(n):,}'.replace(',',' ')
-def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=False,delivery_mode='pickup',city=None,distance=None,floors=1,balcony_length=0,balcony_width=0,extension_mode='none',overhang_length=0,flat_crown=False,partitions=False,partition_length=0,height2=None,partitions2=True):
+def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=False,delivery_mode='pickup',city=None,distance=None,floors=1,balcony_length=0,balcony_width=0,extension_mode='none',overhang_length=0,flat_crown=False,partitions=False,partition_length=0,height2=None,partitions2=True,extension_side='short'):
     if isinstance(floors,bool) or str(floors) not in ('1','2'):raise ValueError('Выберите 1 или 2 этажа.')
     floors=int(floors)
     # Второй этаж может быть другой высоты; не указана — как первый.
     L,W,H,ridge=[parse_number(v,k) for v,k in zip((L,W,H,ridge),('length','width','height','ridge'))]
     if D not in DIAMETERS:raise ValueError('Выберите один из двух диаметров.')
     if extension_mode not in ('none','overhang','veranda'):raise ValueError('Выберите выносы, веранду или сруб без них.')
+    # Веранда / выносы — вдоль короткой (торец) или длинной стены; на формулу не влияет.
+    if extension_side not in ('short','long'):raise ValueError('Выберите стену: короткую или длинную.')
+    if extension_mode=='none':extension_side='short'
     if type(flat_crown) is not bool:raise ValueError('Выберите способ рубки первого венца.')
     # Устаревшие параметры крыши не участвуют в расчёте.
     veranda_length=parse_number(veranda_length,'veranda_length') if extension_mode=='veranda' else 0
     veranda_width=parse_number(veranda_width,'veranda_width') if extension_mode=='veranda' else 0
     if extension_mode=='veranda' and not (veranda_length and veranda_width):raise ValueError('Укажите длину и ширину веранды больше 0.')
     overhang_length=parse_number(overhang_length,'overhang_length') if extension_mode=='overhang' else 0
-    if extension_mode=='overhang' and not overhang_length:raise ValueError('Укажите общую длину выносов больше 0.')
+    if extension_mode=='overhang' and not overhang_length:raise ValueError('Укажите длину выносов больше 0.')
     if type(partitions) is not bool:raise ValueError('Выберите, нужны ли перегородки.')
     partition_length=parse_number(partition_length,'partition_length') if partitions else 0
     if partitions and not partition_length:raise ValueError('Укажите общую длину перегородок больше 0.')
@@ -65,7 +68,8 @@ def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=F
     srub_cost=rub(wall_area*wall_tariff)+partition_cost
     # Выносы и веранда: бревно 25–32 см — 4500 за метр, 20–25 см — 3500.
     log_meter_price=TARIFF_WALL_LONG if D=='25-32' else LOG_METER_PRICE
-    overhang_cost=rub(overhang_length*log_meter_price)
+    # Выносы: каждое из двух брёвен-выпусков выходит от стены на указанную длину.
+    overhang_cost=rub(overhang_length*2*log_meter_price)
     # Рубленые фронтоны: площадь треугольника = (основание × высота) / 2, фронтонов два, × тариф стен.
     # Основание — меньшая сторона сруба (торец).
     gable_area=(min(L,W)*ridge)/2*2
@@ -91,14 +95,18 @@ def cost_items(r):
     items=[('Стены сруба',r['srub_cost']),('Первый венец в плоскость',r.get('crown_cost',0)),('Выносы',r['overhang_cost']),('Рубленые фронтоны',r['ridge_cost']),('Веранда',r['veranda_cost']),('Сборка сруба',r['assembly_cost']),('Доставка',r['delivery']['cost'])]
     # Нулевые позиции не показываем; доставку — всегда (0 ₽ = самовывоз).
     return [(label,amount) for label,amount in items if amount or label=='Доставка']
+def side_label(r):
+    """«вдоль короткой стены» / «вдоль длинной стены» — где стоит веранда или выносы."""
+    return 'вдоль длинной стены' if r.get('extension_side')=='long' else 'вдоль короткой стены'
 def spec_lines(r):
     """Описание комплектации — общий источник для Telegram, сайта и PDF."""
     lines=[f"Сруб: {r['L']:g} × {r['W']:g} м • {r['floors']} эт.",(f"Высота стен: 1 эт. {r['H']:g} м, 2 эт. {r['H2']:g} м • Бревно: {DIAMETER_LABELS[r['D']]}" if r['floors']==2 else f"Высота стен: {r['H']:g} м • Бревно: {DIAMETER_LABELS[r['D']]}"),(f"Рубленые фронтоны: высота {r['ridge']:g} м" if r['ridge'] else 'Рубленые фронтоны: без фронтонов')]
     pc=r.get('partition_count')
     each=('' if r['floors']!=2 else ' на каждом этаже' if r.get('partitions2',True) else ' только на первом этаже')
     lines.append((f"Перегородки: {pc} шт. — {partition_label(pc,r['L'],r['W'])}{each}, включены в стены сруба." if pc else f"Перегородки: {r.get('partition_length',0):g} м{each or ' суммарно'}, включены в стены сруба.") if r.get('partitions') else 'Перегородки: без перегородок.')
-    if r['veranda_length']:lines.append(f"Веранда: {r['veranda_length']:g} × {r['veranda_width']:g} м. Столбы высотой {r['H']:g} м.")
-    if r['overhang_length']:lines.append(f"Общая длина выносов: {r['overhang_length']:g} м.")
+    sd=side_label(r)
+    if r['veranda_length']:lines.append(f"Веранда: {r['veranda_length']:g} × {r['veranda_width']:g} м, {sd}. Столбы высотой {r['H']:g} м.")
+    if r['overhang_length']:lines.append(f"Выносы: {r['overhang_length']:g} м (длина каждого бревна), {sd}.")
     lines.append('Первый венец в плоскость: '+('да, +10 000 ₽ к стоимости сруба.' if r['flat_crown'] else 'нет.'))
     if r.get('cut_style') in CUT_STYLES:lines.append(f"Вид рубки: {CUT_STYLES[r['cut_style']]} — на стоимость не влияет.")
     return lines

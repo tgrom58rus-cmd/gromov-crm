@@ -59,8 +59,9 @@ def ad_page(p, ad, me, csrf, error='', **kw):
 {_radio('partitions', p['partitions'] if p['partitions'] in ('no', '1', '2') else 'no', [('no', 'Без перегородок'), ('1', '1 перегородка'), ('2', '2 перегородки')])}
 <div class="if-p2">{_radio('partitions2', p['partitions2'], [('same', '2 этаж: такие же'), ('none', '2 этаж: без перегородок')])}</div>
 {_radio('extension_mode', p['extension_mode'], [('none', 'Без веранды'), ('veranda', 'Веранда'), ('overhang', 'Выносы')])}
+<div class="if-side full">{_radio('extension_side', p.get('extension_side') or 'short', [('short', 'По короткой стене'), ('long', 'По длинной стене')])}</div>
 <div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div><div class="if-ver">{_num('veranda_width', p['veranda_width'], 'Ширина веранды, м')}</div>
-<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Общая длина выносов, м')}</div></div>
+<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Длина выносов (каждого бревна), м')}</div></div>
 <input type="hidden" name="delivery_mode" value="{"city" if p.get("city") else "pickup"}">
 <div class="fields"><label class="full">Город для объявления (необязательно)<select name="city"><option value="">— без города —</option>{cities}</select></label></div>
 <div class="tf-l">Вариант текста — для нескольких объявлений берите разные</div>

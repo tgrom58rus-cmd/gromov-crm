@@ -8,7 +8,7 @@ from ui import max_button, page
 
 DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '4', 'height': '2.5', 'height2': '2.2', 'ridge': '2',
             'diameter': '20-25', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
-            'extension_mode': 'none', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
+            'extension_mode': 'none', 'extension_side': 'short', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
             'delivery_mode': 'pickup', 'city': '', 'distance': ''}
 
 
@@ -66,8 +66,9 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <div class="fields"><div class="if-pcustom">{_num('partition_length', p['partition_length'], 'Общая длина перегородок, м')}</div>
 <div class="if-p2 full">{_radio('partitions2', p['partitions2'], [('same', '2 этаж: такие же'), ('none', '2 этаж: без перегородок')])}</div></div>
 {_radio('extension_mode', p['extension_mode'], [('none', 'Без веранды'), ('veranda', 'Веранда'), ('overhang', 'Только выносы')])}
+<div class="if-side full">{_radio('extension_side', p.get('extension_side') or 'short', [('short', 'По короткой стене'), ('long', 'По длинной стене')])}</div>
 <div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div><div class="if-ver">{_num('veranda_width', p['veranda_width'], 'Ширина веранды, м')}</div>
-<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Общая длина выносов, м')}</div></div></div></section>
+<div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Длина выносов (каждого бревна), м')}</div></div></div></section>
 
 <section class="panel"><header class="ph"><h2>Доставка</h2></header><div class="pb">
 {_radio('delivery_mode', p['delivery_mode'], [('pickup', 'Самовывоз'), ('city', 'Город из списка'), ('manual', 'Указать км')])}

@@ -21,7 +21,7 @@ FONT = ROOT / 'assets' / 'fonts' / 'DejaVuSans.ttf'
 FONT_B = ROOT / 'assets' / 'fonts' / 'DejaVuSans-Bold.ttf'
 
 DEF = dict(type='баня', L=6.0, W=4.0, floors=1, H1=2.5, H2=2.5, R=0.0, d='20-25', cut='чаша', flat=False,
-           part='none', part2='same', ext='none', vl=2.0, vw=4.0, ol=2.0)
+           part='none', part2='same', ext='none', vl=2.0, vw=4.0, ol=2.0, side='short')
 CUT_CODE = {'чаша': 'ch', 'дикий': 'dk', 'лапа': 'lp'}
 CODE_CUT = {v: k for k, v in CUT_CODE.items()}
 
@@ -52,6 +52,7 @@ def from_query(q):
     S['part2'] = 'none' if g('p2') == 'n' else 'same'
     S['ext'] = {'v': 'veranda', 'o': 'overhang'}.get(g('e'), 'none')
     S['vl'] = _f(g('vl'), 2, .5, 6); S['vw'] = _f(g('vw'), 4, .5, 16); S['ol'] = _f(g('ol'), 2, .5, 12)
+    S['side'] = 'long' if g('vs') == 'l' else 'short'     # веранда / выносы: по короткой (торец) или по длинной стене
     return S
 
 
@@ -65,7 +66,8 @@ def from_result(r):
                 floors=int(g('floors') or 1), H1=float(g('H', g('height', 2.5))), H2=float(g('H2') or g('height2') or g('H', 2.5)),
                 R=float(g('ridge') or 0), d=g('D') or g('diameter') or '20-25', cut=g('cut_style') if g('cut_style') in CUT_CODE else 'чаша',
                 flat=bool(g('flat_crown')), part=part, part2='same' if g('partitions2', True) else 'none', ext=ext,
-                vl=float(g('veranda_length') or 2), vw=float(g('veranda_width') or 4), ol=float(g('overhang_length') or 2))
+                vl=float(g('veranda_length') or 2), vw=float(g('veranda_width') or 4), ol=float(g('overhang_length') or 2),
+                side='long' if g('extension_side') == 'long' else 'short')
 
 
 def to_query(S):
@@ -84,6 +86,8 @@ def to_query(S):
         q.update(e='v', vl=m(S['vl']), vw=m(S['vw']))
     elif S['ext'] == 'overhang':
         q.update(e='o', ol=m(S['ol']))
+    if S['ext'] in ('veranda', 'overhang') and S.get('side') == 'long':
+        q['vs'] = 'l'
     return urlencode(q)
 
 
@@ -109,9 +113,13 @@ def build_logs(S):
     yS = lambda i: r + i * p + p / 2
     top = yS(n - 1) + r
     ver, oh = S['ext'] == 'veranda', S['ext'] == 'overhang'
-    vl = S['vl'] if ver else 0; vw = min(S['vw'], B) if ver else 0
-    full = ver and vw > B - .3
-    extX = vl + .1 if ver else (S['ol'] / 2 if oh else 0)
+    lng = (ver or oh) and S.get('side') == 'long'          # веранда / выносы вдоль длинной стены (сторона +Z)
+    wall = A if lng else B                                 # стена, к которой примыкает веранда
+    vl = S['vl'] if ver else 0; vw = min(S['vw'], wall) if ver else 0
+    full = ver and vw > wall - .3
+    ol = S['ol'] if oh else 0                              # вынос: на столько каждое бревно-выпуск выходит от стены
+    ext = vl + .1 if ver else ol
+    extX, extZ = (0, ext) if lng else (ext, 0)
     flat = bool(S['flat']); emax = .66 if wild else e
     rel = emax + .3     # выпуск верхнего венца коротких стен под стропила
     out = []
@@ -123,9 +131,9 @@ def build_logs(S):
     for z in (-B / 2, B / 2):
         for i in range(n):
             x0, x1 = -A / 2 - end_len(i, 0, 0), A / 2 + end_len(i, 1, 0)
-            if oh and i == n - 1:
-                x1 = A / 2 + max(e, S['ol'] / 2)
-            if full and i in (0, n - 1):
+            if oh and not lng and i == n - 1:
+                x1 = A / 2 + max(e, ol)
+            if full and not lng and i in (0, n - 1):
                 x1 = A / 2 + vl + (rel if i == n - 1 else e)
             if flat and i == 0:
                 add(x1 - x0, 1.06, 'x', (x0 + x1) / 2, r * .8, z, 'crown', i)
@@ -136,6 +144,10 @@ def build_logs(S):
             z0, z1 = -B / 2 - end_len(i, 0, 1), B / 2 + end_len(i, 1, 1)
             if i == n - 1:      # верхнее бревно коротких стен — выпуск под стропила
                 z0, z1 = -B / 2 - rel, B / 2 + rel
+            if oh and lng and i == n - 1:
+                z1 = B / 2 + max(rel, ol)
+            if full and lng and i in (0, n - 1):
+                z1 = B / 2 + vl + (rel if i == n - 1 else e)
             if flat and i == 0:
                 add(z1 - z0, 1.3, 'z', x, r * 1.05, (z0 + z1) / 2, 'crown', i)
             else:
@@ -160,10 +172,21 @@ def build_logs(S):
                 if hw < .2:
                     break
                 add(2 * hw + .15, 1, 'z', x, yS(n - 1 + k), 0, 'gable', n + k)
-        if oh:   # конёк — одно бревно сверху фронтонов, только вместе с выносами
-            x0 = -A / 2 - emax - .3; x1 = A / 2 + max(e, S['ol'] / 2) + .1
+        if oh and not lng:   # конёк — одно бревно сверху фронтонов, только вместе с выносами по торцу
+            x0 = -A / 2 - emax - .3; x1 = A / 2 + max(e, ol) + .1
             add(x1 - x0, .95, 'x', (x0 + x1) / 2, yS(n - 1) + S['R'] + r * .1, 0, 'gable', 99)
-    if ver:
+    if ver and lng:      # веранда у длинной стены: боковые брёвна — продолжение торцевых стен, лицевое — вдоль X
+        zf = B / 2 + vl
+        if not full:
+            for x in (-vw / 2, vw / 2):
+                for i in (0, n - 1):
+                    o = rel if i == n - 1 else e
+                    add(vl + o + r, 1, 'z', x, yS(i), B / 2 - r + (vl + o + r) / 2, 'ver', i)
+        for i in (0, n - 1):
+            add(vw + 2 * (rel if i == n - 1 else e), 1, 'x', 0, yL(i), zf, 'ver', i)
+        for x in (-vw / 2, vw / 2):
+            add(yL(n - 1), .9, 'y', x, yL(n - 1) / 2, zf, 'ver', 0)
+    elif ver:
         xf = A / 2 + vl
         if not full:
             for z in (-vw / 2, vw / 2):
@@ -174,7 +197,7 @@ def build_logs(S):
             add(vw + 2 * (rel if i == n - 1 else e), 1, 'z', xf, yS(i), 0, 'ver', i)
         for z in (-vw / 2, vw / 2):
             add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
-    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, r=r, dmin=dmin, dmax=dmax, rmin=p * .58)
+    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, extZ=extZ, r=r, dmin=dmin, dmax=dmax, rmin=p * .58)
     return out, info
 
 
@@ -308,9 +331,9 @@ def render(S, width=1200, height=800, labels=True, title=True):
     ss = 1.6   # суперсэмплинг: сглаживание краёв
     W_, H_ = int(width * ss), int(height * ss)
     # камера: тот же ракурс, что у живой модели
-    center = np.array([info['extX'] / 2, info['top'] * .42, 0])
+    center = np.array([info['extX'] / 2, info['top'] * .42, info['extZ'] / 2])
     vdir = _normalize(np.array([1, .62, 1.25]))
-    dist = max(info['A'] + info['extX'], info['B'], info['top']) * 3.2
+    dist = max(info['A'] + info['extX'], info['B'] + info['extZ'], info['top']) * 3.2
     eye = center + vdir * dist
     fwd = _normalize(center - eye); right = _normalize(np.cross(fwd, [0, 1, 0])); up = np.cross(right, fwd)
     fov = math.radians(30); f = 1 / math.tan(fov / 2)
@@ -320,7 +343,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
         xc, yc, zc = d @ right, d @ up, d @ fwd
         return np.stack([xc / zc * f, yc / zc * f, zc], -1)
 
-    allP = np.vstack([m[0] for m in meshes] + [np.array([[-info['A'] / 2 - 1, 0, info['B'] / 2 + 1], [info['A'] / 2 + info['extX'] + 1, 0, -info['B'] / 2 - 1]])])
+    allP = np.vstack([m[0] for m in meshes] + [np.array([[-info['A'] / 2 - 1, 0, info['B'] / 2 + info['extZ'] + 1], [info['A'] / 2 + info['extX'] + 1, 0, -info['B'] / 2 - 1]])])
     pr = project(allP)
     mn, mx = pr[:, :2].min(0), pr[:, :2].max(0)
     top_pad = .16 if title else .07
@@ -350,7 +373,8 @@ def render(S, width=1200, height=800, labels=True, title=True):
     shadow = Image.new('L', (W_, H_), 0); sd = ImageDraw.Draw(shadow)
     A, B, top = info['A'], info['B'], info['top']
     shift = np.array([-sun[0], 0, -sun[2]]) / sun[1] * top * .55
-    foot = np.array([[-A / 2 - .3, 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, B / 2 + .3], [-A / 2 - .3, 0, B / 2 + .3]])
+    eZ = info['extZ']
+    foot = np.array([[-A / 2 - .3, 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, -B / 2 - .3], [A / 2 + .3 + info['extX'], 0, B / 2 + .3 + eZ], [-A / 2 - .3, 0, B / 2 + .3 + eZ]])
     pts = np.vstack([foot, foot + shift])
     sp = to_screen(project(pts))[:, :2]
     from math import atan2
@@ -410,7 +434,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
             d.rounded_rectangle((x - w / 2 - 9, y - h / 2 - 5, x + w / 2 + 9, y + h / 2 + 5), radius=h, fill=(255, 253, 248), outline=(214, 196, 160))
             d.text((x - w / 2, y - h / 2 - 1), text, font=font, fill=(36, 56, 43))
 
-        zf_ = B / 2 + e + .45; xr = A / 2 + e + .45 + info['extX']
+        zf_ = B / 2 + e + .45 + info['extZ']; xr = A / 2 + e + .45 + info['extX']
         for p1, p2 in (((-A / 2, 0, zf_), (A / 2, 0, zf_)), ((xr, 0, -B / 2), (xr, 0, B / 2))):
             d.line([pt(p1), pt(p2)], fill=(138, 90, 43), width=2)
         pill(m_(A) + ' м', pt((0, 0, zf_)))
@@ -421,8 +445,13 @@ def render(S, width=1200, height=800, labels=True, title=True):
         pill((m_(S['H1']) + ' + ' + m_(S['H2']) if two else m_(S['H1'])) + ' м', pt((xh, top / 2, zf_)))
         if S['R'] > 0:
             pill('фронтон ' + m_(S['R']) + ' м', pt((-A / 2 - e - .2, top + S['R'] * .45, 0)))
+        lng = S.get('side') == 'long'
         if S['ext'] == 'veranda':
-            pill('веранда ' + m_(S['vl']) + ' × ' + m_(min(S['vw'], B)) + ' м', pt((A / 2 + S['vl'] + .2, top + .35, 0)))
+            vw_ = min(S['vw'], A if lng else B)
+            pill('веранда ' + m_(S['vl']) + ' × ' + m_(vw_) + ' м',
+                 pt((0, top + .35, B / 2 + S['vl'] + .2) if lng else (A / 2 + S['vl'] + .2, top + .35, 0)))
+        elif S['ext'] == 'overhang':
+            pill('выносы ' + m_(S['ol']) + ' м', pt((0, top + .3, B / 2 + S['ol'] * .6) if lng else (A / 2 + S['ol'] * .6, top + .3, 0)))
     if title:
         tf = ImageFont.truetype(str(FONT_B), max(16, width // 44)); sf = ImageFont.truetype(str(FONT), max(12, width // 80))
         m_ = lambda v: ('%g' % round(v, 1)).replace('.', ',')

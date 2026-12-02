@@ -159,9 +159,9 @@ def _params(r):
             *([('Вид рубки', CUT_STYLES[r['cut_style']])] if r.get('cut_style') in CUT_STYLES else []),
             ('Перегородки', (f"{r['partition_count']} шт. · {partition_label(r['partition_count'], r['L'], r['W'])}" if r.get('partition_count') else f"{_m(r['partition_length'])} м") if r.get('partitions') else 'нет')]
     if r.get('veranda_length'):
-        rows.append(('Веранда', f"{_m(r['veranda_length'])} × {_m(r['veranda_width'])} м"))
+        rows.append(('Веранда', f"{_m(r['veranda_length'])} × {_m(r['veranda_width'])} м, {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"))
     elif r.get('overhang_length'):
-        rows.append(('Выносы', f"{_m(r['overhang_length'])} м"))
+        rows.append(('Выносы', f"{_m(r['overhang_length'])} м (каждое бревно), {'у длинной' if r.get('extension_side') == 'long' else 'у короткой'} стены"))
     else:
         rows.append(('Веранда', 'нет'))
     rows.append(('Первый венец', 'в плоскость' if r.get('flat_crown') else 'обычный'))
@@ -340,14 +340,18 @@ def _scheme(c, r, x, y, w, h):
     c.setFillColor(SOFT); c.setStrokeColor(LINE); c.setLineWidth(.8)
     c.roundRect(x, y, w, h, 8, stroke=1, fill=1)
     L, Wd = float(r['L']), float(r['W'])
+    A, B = max(L, Wd), min(L, Wd)          # длинная сторона — по горизонтали, как в 3D
     vl, vw = float(r.get('veranda_length') or 0), float(r.get('veranda_width') or 0)
-    total_w = max(L, vl)
-    total_h = Wd + vw
+    ol = float(r.get('overhang_length') or 0)
+    lng = r.get('extension_side') == 'long'
+    ext = vl if (vl and vw) else ol        # на сколько веранда / выносы выходят от стены
+    total_w = A + (0 if lng else ext)
+    total_h = B + (ext if lng else 0)
     pad_x, pad_y = 70, 44
     s = min((w - 2 * pad_x) / total_w, (h - 2 * pad_y) / total_h)
-    bw, bh = L * s, Wd * s
-    ox = x + (w - max(bw, vl * s)) / 2
-    oy = y + (h - (bh + vw * s)) / 2 + vw * s  # низ основного сруба
+    bw, bh = A * s, B * s
+    ox = x + (w - total_w * s) / 2
+    oy = y + (h - total_h * s) / 2 + (ext * s if lng else 0)  # низ основного сруба
     # основной сруб: двойной контур, как стены из бревна
     c.setFillColor(HexColor('#efe4cf')); c.setStrokeColor(INK); c.setLineWidth(5)
     c.rect(ox, oy, bw, bh, stroke=1, fill=1)
@@ -358,20 +362,43 @@ def _scheme(c, r, x, y, w, h):
     floors = int(r.get('floors', 1))
     c.setFont('Sans', 7.8); c.setFillColor(MUTED)
     c.drawCentredString(ox + bw / 2, oy + bh / 2 - 11, f"{_m(L)} × {_m(Wd)} м · {floors} {'этаж' if floors == 1 else 'этажа'}")
-    _arrow_dim(c, ox, oy + bh + 14, ox + bw, oy + bh + 14, f'{_m(L)} м')
-    _arrow_dim(c, ox - 16, oy, ox - 16, oy + bh, f'{_m(Wd)} м', side='left')
-    # веранда
-    if vl and vw:
-        vx, vy, vww, vhh = ox, oy - vw * s, vl * s, vw * s
+    _arrow_dim(c, ox, oy + bh + 14, ox + bw, oy + bh + 14, f'{_m(A)} м')
+    _arrow_dim(c, ox - 16, oy, ox - 16, oy + bh, f'{_m(B)} м', side='left')
+    if vl and vw:      # веранда: у короткой стены — справа, у длинной — снизу
+        vw = min(vw, A if lng else B)
+        if lng:
+            vww, vhh = vw * s, vl * s; vx, vy = ox + (bw - vww) / 2, oy - vhh
+            posts = ((vx, vy), (vx + vww, vy))
+        else:
+            vww, vhh = vl * s, vw * s; vx, vy = ox + bw, oy + (bh - vhh) / 2
+            posts = ((vx + vww, vy), (vx + vww, vy + vhh))
         c.setFillColor(HexColor('#f4ead6')); c.setStrokeColor(MOSS); c.setLineWidth(1.4); c.setDash(4, 3)
         c.rect(vx, vy, vww, vhh, stroke=1, fill=1); c.setDash()
         c.setFillColor(MOSS)
-        for px, py in ((vx, vy), (vx + vww, vy)):  # столбы
+        for px, py in posts:  # столбы
             c.rect(px - 3, py - 3, 6, 6, stroke=0, fill=1)
         c.setFont('Serif', 12.5); c.setFillColor(MOSS)
         c.drawCentredString(vx + vww / 2, vy + vhh / 2 - 4, 'Веранда')
-        _arrow_dim(c, vx, vy - 14, vx + vww, vy - 14, f'{_m(vl)} м', side='bottom')
-        _arrow_dim(c, vx + max(vww, bw) + 16, vy, vx + max(vww, bw) + 16, vy + vhh, f'{_m(vw)} м', side='right')
+        if lng:
+            _arrow_dim(c, vx, vy - 14, vx + vww, vy - 14, f'{_m(vw)} м', side='bottom')
+            _arrow_dim(c, ox + bw + 16, vy, ox + bw + 16, oy, f'{_m(vl)} м', side='right')
+        else:
+            _arrow_dim(c, vx, vy - 14, vx + vww, vy - 14, f'{_m(vl)} м', side='bottom')
+            _arrow_dim(c, vx + vww + 16, vy, vx + vww + 16, vy + vhh, f'{_m(vw)} м', side='right')
+    elif ol:           # выносы: два бревна-выпуска от стены
+        c.setStrokeColor(MOSS); c.setLineWidth(4); c.setLineCap(1)
+        if lng:
+            for px in (ox, ox + bw):
+                c.line(px, oy, px, oy - ol * s)
+            c.setLineCap(0)
+            _arrow_dim(c, ox + bw + 16, oy - ol * s, ox + bw + 16, oy, f'{_m(ol)} м', side='right')
+            c.setFont('Serif', 12.5); c.setFillColor(MOSS); c.drawCentredString(ox + bw / 2, oy - ol * s / 2 - 4, 'Выносы')
+        else:
+            for py in (oy, oy + bh):
+                c.line(ox + bw, py, ox + bw + ol * s, py)
+            c.setLineCap(0)
+            _arrow_dim(c, ox + bw, oy - 14, ox + bw + ol * s, oy - 14, f'{_m(ol)} м', side='bottom')
+            c.setFont('Serif', 12.5); c.setFillColor(MOSS); c.drawCentredString(ox + bw + ol * s / 2, oy + bh / 2 - 4, 'Выносы')
 
 
 def _page3d(c, r, number):
@@ -450,7 +477,7 @@ def _page2(c, r, number, page=2):
     if r.get('partitions'):
         notes.append(f"Перегородки из бревна: {_m(r['partition_length'])} м {('на каждом этаже' if r.get('partitions2', True) else 'только на первом этаже') if int(r.get('floors', 1)) == 2 else 'суммарно'} — расположение согласуем.")
     if r.get('overhang_length'):
-        notes.append(f"Выносы (брёвна-выпуски под навес): {_m(r['overhang_length'])} м суммарно.")
+        notes.append(f"Выносы (брёвна-выпуски под навес): {_m(r['overhang_length'])} м — длина каждого бревна от стены, {'вдоль длинной' if r.get('extension_side') == 'long' else 'вдоль короткой'} стены.")
     if r.get('ridge'):
         notes.append(f"Рубленые фронтоны: высота {_m(r['ridge'])} м.")
     notes.append('Условная схема по вашим размерам, не рабочий чертёж. Планировку помещений согласуем с вами.')

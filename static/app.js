@@ -220,6 +220,7 @@
       adForm.querySelectorAll('.if-p2').forEach(function (el) { el.hidden = !(f2 && adVal('partitions') !== 'no'); });
       adForm.querySelectorAll('.if-ver').forEach(function (el) { el.hidden = ext !== 'veranda'; });
       adForm.querySelectorAll('.if-ovh').forEach(function (el) { el.hidden = ext !== 'overhang'; });
+      adForm.querySelectorAll('.if-side').forEach(function (el) { el.hidden = ext !== 'veranda' && ext !== 'overhang'; });
       adForm.querySelector('[name=delivery_mode]').value = adVal('city') ? 'city' : 'pickup';
     };
     var adEsc = function (t) { return t.replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); };
@@ -320,7 +321,7 @@ document.addEventListener('change', function (e) {
     a.amount = v; a.calc = v; return true;
   }
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
-                'partition_length', 'partitions2', 'extension_mode', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
+                'partition_length', 'partitions2', 'extension_mode', 'extension_side', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
                 'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
@@ -443,7 +444,7 @@ document.addEventListener('change', function (e) {
   function vis() {
     var f2 = val('floors') === '2', p = val('partitions'), ext = val('extension_mode'), dm = val('delivery_mode');
     show('.if-2fl', f2); show('.if-pcustom', p === 'custom'); show('.if-p2', f2 && p !== 'no');
-    show('.if-ver', ext === 'veranda'); show('.if-ovh', ext === 'overhang'); show('.if-city', dm === 'city'); show('.if-km', dm === 'manual');
+    show('.if-ver', ext === 'veranda'); show('.if-ovh', ext === 'overhang'); show('.if-side', ext === 'veranda' || ext === 'overhang'); show('.if-city', dm === 'city'); show('.if-km', dm === 'manual');
     var cm = form.querySelector('[name=client_mode]:checked'); var nc = document.getElementById('new-client');
     if (nc && cm) nc.hidden = cm.value !== 'new';
   }
