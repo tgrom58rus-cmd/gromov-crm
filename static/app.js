@@ -324,16 +324,19 @@ document.addEventListener('change', function (e) {
                 'partition_length', 'partitions2', 'extension_mode', 'extension_side', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
                 'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling',
-                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h'];
+                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h', 'roof_type', 'roof_ver', 'ver_floor'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
     roofData = R; var rr = document.getElementById('roof-r'), rl = document.getElementById('roof-l'); if (!rr || !R) return;
     document.getElementById('roof-sum').textContent = fmt(R.roof_cost);
     document.getElementById('lumber-sum').textContent = fmt(R.lumber_cost);
+    var tn = document.getElementById('roof-tname'); if (tn && R.type_name) tn.textContent = R.type_name;
+    var cover = R.cover ? '<b>' + esc(R.cover) + '</b> · под крышей ' + fnum(R.roof_L, 2) + ' × ' + fnum(R.roof_W, 2) + ' м<br>' : '';
     var area = R.area_own ? 'Площадь крыши (своя): <b>' + fnum(R.area, 2) + ' м²</b>'
-      : 'Площадь крыши = 2 ската × ' + fnum(R.slope, 2) + ' м × ' + fnum(R.length, 2) + ' м = <b>' + fnum(R.area, 2) + ' м²</b>' +
-        '<br><span>скат — от края свеса до конька (конёк ' + fnum(R.ridge, 2) + ' м, свес ' + fnum(R.over, 2) + ' м); длина — по коньку со свесами</span>';
+      : cover + 'Площадь крыши = ' + (R.shed ? '1 скат' : '2 ската') + ' × ' + fnum(R.slope, 2) + ' м × ' + fnum(R.length, 2) + ' м = <b>' + fnum(R.area, 2) + ' м²</b>' +
+        '<br><span>' + (R.shed ? 'скат — от края до края со свесами (подъём ' + fnum(R.rise, 2) + ' м' : 'скат — от края свеса до конька (конёк ' + fnum(R.rise, 2) + ' м') +
+        ', свес ' + fnum(R.over, 2) + ' м); длина — ' + (R.shed ? 'вдоль ската' : 'по коньку') + ' со свесами</span>';
     rr.innerHTML = area + '<br>' + (R.roof_own ? 'Сумма указана вручную: <b>' + fmt(R.roof_cost) + '</b>'
       : fnum(R.area, 2) + ' м² × ' + fnum(R.rate) + ' ₽ = <b>' + fmt(R.roof_cost) + '</b>');
     rl.innerHTML = lumberHtml(R);

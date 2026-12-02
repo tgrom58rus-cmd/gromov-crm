@@ -10,7 +10,8 @@ DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '
             'diameter': '20-25', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
             'extension_mode': 'none', 'extension_side': 'short', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
             'delivery_mode': 'pickup', 'city': '', 'distance': '',
-            'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': ''}
+            'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': '',
+            'roof_type': 'gable', 'roof_ver': '1', 'ver_floor': ''}
 WIN_OPTS = (('lf', 'Длинная стена, лицевая'), ('lb', 'Длинная стена, задняя'), ('sf', 'Короткая стена, лицевая'), ('sb', 'Короткая стена, задняя'))
 
 
@@ -95,8 +96,10 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <button class="btn primary wide" id="make">Сформировать КП (PDF)</button>
 <p class="muted small">КП сохранится{" в карточке клиента" if client else ""} — его можно скачать снова или сделать копию с правками.</p></div></section>
 <section class="panel kp-roof"><header class="ph"><h2>Крыша и пиломатериалы</h2><span class="muted small">расчёт для нас — клиент его не видит</span></header><div class="pb">
-<div class="rb"><div class="rb-h"><b>Кровельные работы · двускатная крыша</b><b class="num" id="roof-sum">—</b></div>
-<div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами, м', '0.1', 'как фронтоны или 1,5')}</div>
+<div class="rb"><div class="rb-h"><b>Кровельные работы · <span id="roof-tname">{'односкатная' if p.get('roof_type') == 'shed' else 'двускатная'}</span> крыша</b><b class="num" id="roof-sum">—</b></div>
+{_radio('roof_type', p.get('roof_type') or 'gable', [('gable', 'Двускатная'), ('shed', 'Односкатная')])}
+<div class="if-ver">{_radio('roof_ver', p.get('roof_ver') or '1', [('1', 'Крыша с верандой — одна общая'), ('0', 'Только на срубе')])}</div>
+<div class="fields">{_num('roof_ridge', p.get('roof_ridge', ''), 'Высота конька над стенами (односкатная — подъём), м', '0.1', 'как фронтоны или 1,5')}</div>
 <div id="roof-r" class="rb-calc muted small">Появится после расчёта…</div>
 <div id="own-roof" class="fields own"{'' if any(p.get(k) for k in ('roof_over', 'roof_rate', 'roof_area', 'roof_sum')) else ' hidden'}>
 {_num('roof_over', p.get('roof_over', ''), 'Свес крыши, м', '0.1', '0,5')}{_num('roof_rate', p.get('roof_rate', ''), 'Цена работ, ₽/м²', '50', '1800')}
@@ -104,13 +107,14 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <div class="row"><button type="button" class="chip" data-toggle="own-roof">✎ Свои значения</button><button type="button" class="chip" id="add-roof">+ Кровельные работы в КП</button></div></div>
 <div class="rb"><div class="rb-h"><b>Пиломатериалы · крыша, пол, потолок</b><b class="num" id="lumber-sum">—</b></div>
 {lumber_parts_html(p.get('lumber_parts', ''))}
+<div class="if-ver"><label class="check-row"><input type="checkbox" name="ver_floor" value="1"{' checked' if p.get('ver_floor') else ''}> Пол на веранде (балки и доска 40 мм)</label></div>
 <div id="roof-l" class="rb-calc muted small">Появится после расчёта…</div>
 <div id="own-lumber" class="fields own"{'' if any(p.get(k) for k in ('lumber_m3', 'lumber_price', 'lumber_sum', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling')) else ' hidden'}>
 {_num('lumber_m3_roof', p.get('lumber_m3_roof', ''), 'Крыша, м³', '0.01', 'по таблице')}{_num('lumber_m3_floor', p.get('lumber_m3_floor', ''), 'Пол, м³', '0.01', 'по таблице')}
 {_num('lumber_m3_ceiling', p.get('lumber_m3_ceiling', ''), 'Потолок, м³', '0.01', 'по таблице')}{_num('lumber_m3', p.get('lumber_m3', ''), 'Свой общий объём, м³', '0.01', 'сумма частей')}
 {_num('lumber_price', p.get('lumber_price', ''), 'Цена, ₽/м³', '500', '17500')}{_num('lumber_sum', p.get('lumber_sum', ''), 'Своя сумма, ₽', '100', 'по расчёту')}</div>
 <div class="row"><button type="button" class="chip" data-toggle="own-lumber">✎ Свои значения</button><button type="button" class="chip" id="add-lumber">+ Пиломатериалы в КП</button></div></div>
-<p class="muted small">«В КП» добавляет строку в позиции (клиент увидит только название и сумму); при изменении размеров или своих значений сумма обновится. Пустое поле — по расчёту. Веранда и выносы в крышу не входят.</p>
+<p class="muted small">«В КП» добавляет строку в позиции (клиент увидит только название и сумму); при изменении размеров или своих значений сумма обновится. Пустое поле — по расчёту. Веранда входит в крышу, если выбрано «Крыша с верандой» (тот же тип и уклон, одна общая крыша); выносы в крышу не входят.</p>
 </div></section>
 {f'<section class="panel"><header class="ph"><h2>Последние КП</h2></header><div class="pb"><ul class="plain">{rec}</ul></div></section>' if rec else ''}
 </div></div></form>
@@ -200,7 +204,7 @@ body.embed .main{{position:relative}} body.embed .hint{{display:none}}
 <div class="main"><div id="v3d"><div id="dims"></div><div id="tip" hidden></div><div id="v3d-msg">Загружаем модель…</div>
 <div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой · наведите на деталь — её размер</div></div>
 <aside id="spec"><h2>Что считаем</h2><div id="spec-body"></div></aside></div>
-<script type="module" src="/static/staff3d.js?v=4"></script></body></html>'''
+<script type="module" src="/static/staff3d.js?v=5"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

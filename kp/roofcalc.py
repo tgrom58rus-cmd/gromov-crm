@@ -14,6 +14,14 @@
 - объём по таблице делится на части «крыша / пол / потолок» пропорционально поштучной раскладке
   (крыша — стропила и обрешётка; пол — балки пола (и перекрытия) и доска пола; потолок — балки и доска потолка).
   Любую часть можно выключить или задать ей свой объём; все части включены — итог равен таблице.
+
+Тип крыши и веранда (02.12, только CRM):
+- крыша двускатная или односкатная — одна на всю постройку; односкатная: один скат через всю ширину,
+  подъём = высота конька, скат = √(W² + h²) × (W + 2 свеса) / W; стропила по одному, обрешётка на один скат;
+- «крыша с верандой» — над верандой та же крыша, что над срубом, одна общая: тот же уклон, считаем по общему
+  прямоугольнику (веранда у короткой стены — длиннее конёк, у длинной — шире пролёт, конёк выше в той же пропорции);
+- пиломатериалы крыши — объём по таблице × (стропила и обрешётка этой крыши / стропила и обрешётка обычной
+  двускатной над срубом), то есть по тем же формулам; пол на веранде (по желанию) — балки и доска 40 мм так же, как в срубе.
 """
 import math
 
@@ -89,28 +97,48 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
     off = set(str(p.get('lumber_off') or '').split(','))
     floors = 2 if int(floors or 1) == 2 else 1
 
-    half = W / 2
-    slope = math.hypot(half, h) * ((half + over) / half)
-    length = L + 2 * over
-    area = round(2 * slope * length, 2)   # площадь до сотых — сумма = «площадь × ставка» ровно как в тексте
-    pairs = _ceil(L / .6) + 1
-    rows = _ceil(slope / .35) + 1
+    vr = veranda(p)
+    vl, vlong = vr['vl'], vr['long']
+    shed = str(p.get('roof_type') or '') == 'shed'
+    rv = bool(vl) and vr['roof']
+    vfl = bool(vl) and vr['floor']
+    Lr = L + (vl if rv and not vlong else 0)          # общий прямоугольник под крышей
+    Wr = W + (vl if rv and vlong else 0)
+    hr = h * Wr / W                                    # тот же уклон, что над срубом
+
+    def roof_geo(Lx, Wx, hx, one):
+        if one:
+            sl = math.hypot(Wx, hx) * ((Wx + 2 * over) / Wx)
+        else:
+            hx2 = Wx / 2
+            sl = math.hypot(hx2, hx) * ((hx2 + over) / hx2)
+        n_sl = 1 if one else 2
+        ln = Lx + 2 * over
+        pr = _ceil(Lx / .6) + 1
+        rw = _ceil(sl / .35) + 1
+        return sl, ln, n_sl, pr, rw, .05 * .15 * sl * pr * n_sl, .025 * .1 * ln * rw * n_sl
+
+    slope, length, nsl, pairs, rows, v_raf, v_bat = roof_geo(Lr, Wr, hr, shed)
+    area = round(nsl * slope * length, 2)   # площадь до сотых — сумма = «площадь × ставка» ровно как в тексте
+    base_roof = sum(roof_geo(L, W, h, False)[5:])     # обычная двускатная только над срубом — основа таблицы
     beams = _ceil(L / .6) + 1
     levels = floors + 1
+    vwall = (L if vlong else W) if vfl else 0          # пол веранды: во всю стену, глубина = длина веранды
+    vbeams = _ceil(vwall / .6) + 1 if vfl else 0
     vol = {
-        'rafters': .05 * .15 * slope * pairs * 2,
-        'battens': .025 * .1 * length * rows * 2,
-        'beams': .1 * .15 * W * beams * levels,
-        'floor': .04 * L * W * floors,
+        'rafters': v_raf,
+        'battens': v_bat,
+        'beams': .1 * .15 * W * beams * levels + .1 * .15 * vl * vbeams,
+        'floor': .04 * L * W * floors + .04 * vl * vwall,
         'ceiling': .025 * L * W * floors,
     }
     def c(x, fmt='g'):
         return format(x, fmt).replace('.', ',')
     how = {
-        'rafters': f"{pairs} пар × 2 шт. × {c(slope, '.2f')} м",
-        'battens': f"{rows} рядов × 2 ската × {c(length, '.2f')} м",
-        'beams': f'{beams} шт. × {levels} ур. × {c(W)} м',
-        'floor': f'{c(L)} × {c(W)} м' + (' × 2 этажа' if floors == 2 else ''),
+        'rafters': (f"{pairs} шт. × {c(slope, '.2f')} м" if shed else f"{pairs} пар × 2 шт. × {c(slope, '.2f')} м"),
+        'battens': f"{rows} рядов × {'1 скат' if shed else '2 ската'} × {c(length, '.2f')} м",
+        'beams': f'{beams} шт. × {levels} ур. × {c(W)} м' + (f' + веранда {vbeams} шт. × {c(vl)} м' if vfl else ''),
+        'floor': f'{c(L)} × {c(W)} м' + (' × 2 этажа' if floors == 2 else '') + (f' + веранда {c(vl)} × {c(vwall)} м' if vfl else ''),
         'ceiling': f'{c(L)} × {c(W)} м' + (' × 2 этажа' if floors == 2 else ''),
     }
     parts = [{'key': k, 'name': n, 'm3': round(vol[k], 3), 'how': how[k], 'on': k not in off} for k, n in PARTS]
@@ -119,15 +147,22 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
     if floors == 2:   # второй этаж считаем как первый (решение владельца 30.11)
         total, src = round(total * 2, 2), src + ' × 2 этажа'
     # части: крыша / пол / потолок — доли по поштучной раскладке
-    bl = vol['beams'] / levels
-    piece = {'roof': vol['rafters'] + vol['battens'], 'floor': bl * floors + vol['floor'], 'ceiling': bl + vol['ceiling']}
+    # доли таблицы — по обычной двускатной над срубом; крыша и пол веранды — в той же пропорции к поштучной раскладке
+    bl = .1 * .15 * W * beams
+    vfloor = .1 * .15 * vl * vbeams + .04 * vl * vwall
+    piece = {'roof': base_roof, 'floor': bl * floors + .04 * L * W * floors, 'ceiling': bl + vol['ceiling']}
     ps = sum(piece.values()) or 1
+    scale = {'roof': (v_raf + v_bat) / base_roof, 'floor': (piece['floor'] + vfloor) / piece['floor'], 'ceiling': 1}
+    if abs(scale['roof'] - 1) > 1e-9 or vfl:
+        total = round(sum(total * piece[k] / ps * scale[k] for k in piece), 2)
+        src += ', ' + ', '.join(x for x in (('односкатная' if shed else '') ,
+                                            ('крыша над верандой' if rv else ''), ('пол веранды' if vfl else '')) if x)
     on_set = _parts(p.get('lumber_parts'))
     groups = []
     for k, n in GROUPS:
         own = _f(p.get('lumber_m3_' + k), 0)
         groups.append({'key': k, 'name': n, 'on': k in on_set, 'own': bool(own),
-                       'm3': round(own or total * piece[k] / ps, 2)})
+                       'm3': round(own or total and (total * piece[k] / sum(piece[j] * scale[j] for j in piece)) * scale[k], 2)})
     m3 = round(sum(g['m3'] for g in groups if g['on']), 2)
     if all(g['on'] and not g['own'] for g in groups):
         m3 = total
@@ -140,7 +175,10 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
         m3, src = manual, 'указано вручную'
     names = [g['name'] for g in groups if g['on']]
     return {
-        'ridge': round(h, 2), 'over': over, 'rate': int(rate), 'lumber_price': int(m3p),
+        'ridge': round(h, 2), 'rise': round(hr, 2), 'over': over, 'shed': shed, 'slopes': nsl,
+        'type_name': 'односкатная' if shed else 'двускатная', 'ver_roof': rv, 'ver_floor': vfl, 'vl': vl, 'ver_long': vlong,
+        'cover': ('сруб и веранда — одна крыша' if rv else 'только над срубом') if vl else '',
+        'roof_L': round(Lr, 2), 'roof_W': round(Wr, 2), 'pieces': pairs * nsl, 'rows': rows, 'rate': int(rate), 'lumber_price': int(m3p),
         'slope': round(slope, 2), 'length': round(length, 2), 'calc_area': round(area, 2),
         'area': round(own_area or area, 2), 'area_own': bool(own_area),
         'roof_cost': int(own_roof or round((own_area or area) * rate)), 'roof_own': bool(own_roof),
@@ -149,6 +187,13 @@ def calc(L, W, floors=1, ridge=0.0, p=None):
         'lumber_own': bool(own_lumber),
         'lumber_desc': lumber_desc(names, m3),
     }
+
+
+def veranda(p):
+    """Веранда из параметров КП: глубина, у длинной ли стены, крыша над ней (по умолчанию нет — старые КП), пол."""
+    vl = _f(p.get('veranda_length'), 0) if str(p.get('extension_mode') or '') == 'veranda' else 0
+    return {'vl': vl, 'long': str(p.get('extension_side') or '') == 'long',
+            'roof': str(p.get('roof_ver') or '') == '1', 'floor': str(p.get('ver_floor') or '') == '1'}
 
 
 def lumber_desc(names, m3):

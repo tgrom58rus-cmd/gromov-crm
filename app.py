@@ -409,7 +409,16 @@ async def kp_calc(request):
 
 
 RC_KEYS = ('L', 'W', 'floors', 'ridge', 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'lumber_parts',
-           'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling', 'lumber_m3', 'lumber_price', 'lumber_sum')
+           'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling', 'lumber_m3', 'lumber_price', 'lumber_sum',
+           'roof_type', 'roof_ver', 'ver_floor', 'extension_mode', 'extension_side', 'veranda_length')
+
+
+def roof_type_text(p):
+    """«двускатная» / «односкатная, единая над срубом и верандой» — в договор (п. «Тип и форма крыши»)."""
+    from kp import roofcalc
+    vr = roofcalc.veranda(p or {})
+    return ('односкатная' if (p or {}).get('roof_type') == 'shed' else 'двускатная') + \
+        (', единая над срубом и верандой' if vr['vl'] and vr['roof'] else '')
 
 
 async def roof_calc_api(request):
@@ -630,7 +639,7 @@ async def contract_new(request):
         v['deadline'] = (datetime.now() + timedelta(days=30)).strftime('%d.%m.%Y')
         v['extras'] = []
         if pl['_roof']:
-            v.update(roof='1', roof_price=str(pl['_roof']), roof_type='двускатная')
+            v.update(roof='1', roof_price=str(pl['_roof']), roof_type=roof_type_text(pl.get('params') or {}))
         if pl['_lumber']:
             from kp import roofcalc
             rc = roofcalc.from_params(pl.get('params') or {})
@@ -645,6 +654,8 @@ async def contract_new(request):
         if r and (r.get('delivery') or {}).get('distance'):
             v['delivery_km'] = str(int(r['delivery']['distance']))
         v['rc'] = {k: str(pp.get(k) or '') for k in RC_KEYS if k not in ('L', 'W', 'floors', 'ridge')}
+        if pp and 'roof_ver' not in pp:   # КП до 02.12 — крыша считалась только над срубом
+            v['rc']['roof_ver'] = '0'
     if q is None:
         q = {'id': ct['quote_id'] if ct else '', 'number': ''}
     obj_line = _kp_service().object_line(r) if r else ''

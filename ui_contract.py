@@ -92,7 +92,18 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
     own_lum = any(rc.get(k) for k in ('lumber_m3', 'lumber_price', 'lumber_sum', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling'))
     from ui_kp import lumber_parts_html
     geo_html = (f'<input type="hidden" name="rc_floors" value="{e(str(geo.get("floors") or 1))}">'
-                f'<input type="hidden" name="rc_ridge" value="{e(str(geo.get("ridge") or 0))}">')
+                f'<input type="hidden" name="rc_ridge" value="{e(str(geo.get("ridge") or 0))}">'
+                + ''.join(f'<input type="hidden" name="rc_{k}" value="{e(str(rcv(k)))}">' for k in ('extension_mode', 'extension_side', 'veranda_length')))
+    has_ver = rcv('extension_mode') == 'veranda' and rcv('veranda_length') not in ('', '0')
+
+    def rradio(k, val, opts):
+        return '<div class="seg">' + ''.join(f'<label><input type="radio" name="rc_{k}" value="{x}"{" checked" if val == x else ""}><span>{e(t)}</span></label>'
+                                             for x, t in opts) + '</div>'
+    roof_sw = rradio('roof_type', rcv('roof_type', 'gable'), (('gable', 'Двускатная'), ('shed', 'Односкатная')))
+    if has_ver:
+        roof_sw += rradio('roof_ver', rc.get('roof_ver') or '0', (('1', 'Крыша с верандой — одна общая'), ('0', 'Только на срубе')))
+    vfloor = (f'<label class="check-row"><input type="checkbox" name="rc_ver_floor" value="1"{" checked" if rcv("ver_floor") else ""}> '
+              'Пол на веранде (балки и доска 40 мм)</label>') if has_ver else ''
     dm = v.get('delivery_mode') or 'own'
     seg = ''.join(f'<label><input type="radio" name="delivery_mode" value="{k}"{" checked" if dm == k else ""}><span>{t}</span></label>'
                   for k, t in (('own', 'Наша доставка (в цене)'), ('carrier', 'Перевозчик, клиент платит сам'), ('pickup', 'Самовывоз')))
@@ -157,8 +168,8 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <section class="panel"><header class="ph"><h2>Кровельные работы</h2><span class="muted small">стропильная система и обрешётка · покрытие делает клиент</span></header><div class="pb">
 <label class="check-row"><input type="checkbox" name="roof" value="1" id="ct-roof"{" checked" if roof_on else ""}> Делаем кровельные работы по этому договору</label>
 <div id="roof-box"{"" if roof_on else " hidden"}>
-<div class="rb"><div class="rb-h"><b>Расчёт · двускатная крыша</b><b class="num" id="ct-roof-sum">—</b></div>
-{geo_html}<div class="fields">{rnum('roof_ridge', 'Высота конька над стенами, м', 'как фронтоны или 1,5')}</div>
+<div class="rb"><div class="rb-h"><b>Расчёт · <span id="ct-rtname">{'односкатная' if rcv('roof_type') == 'shed' else 'двускатная'}</span> крыша</b><b class="num" id="ct-roof-sum">—</b></div>
+{geo_html}{roof_sw}<div class="fields">{rnum('roof_ridge', 'Высота конька над стенами (односкатная — подъём), м', 'как фронтоны или 1,5')}</div>
 <div id="ct-roof-r" class="rb-calc muted small">Считаем…</div>
 <div id="ct-own-roof" class="fields own"{"" if own_roof else " hidden"}>
 {rnum('L', 'Длина сруба, м', '', '0.1', geo.get('L', ''))}{rnum('W', 'Ширина сруба, м', '', '0.1', geo.get('W', ''))}
@@ -168,7 +179,7 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <div class="fields">
 {_inp("roof_price", "Стоимость кровельных работ, ₽", v.get("roof_price"), req=False, extra=' inputmode="numeric" id="ct-roof-price"')}
 <div class="muted small" id="ct-roof-hint"></div>
-{_inp("roof_type", "Тип и форма крыши", v.get("roof_type") or "двускатная", req=False, ph="двускатная", extra=' id="ct-rtype"', chips=_chips("ct-rtype", [("двускатная", "двускатная")]))}
+{_inp("roof_type", "Тип и форма крыши", v.get("roof_type") or "двускатная", req=False, ph="двускатная", extra=' id="ct-rtype"', chips=_chips("ct-rtype", [("двускатная", "двускатная"), ("односкатная", "односкатная")]))}
 {_inp("roof_more", "Что ещё входит", v.get("roof_more"), req=False, ph="например: подшивка карнизов", cls="full")}
 {_inp("roof_deadline", "Срок кровельных работ", v.get("roof_deadline") or ROOF_DL_DEFAULT, req=False, ph="дата или «в течение 20 рабочих дней после сборки»", cls="full", extra=' id="ct-rdl"',
       chips=_chips("ct-rdl", [(f"{d} раб. дней после сборки", f"в течение {d} рабочих дней после сборки") for d in (10, 20, 30)], "до даты", "до "))}
@@ -179,6 +190,7 @@ def contract_form(cl, q, items, obj_line, v, me, csrf, contract_id=None, **kw):
 <section class="panel"><header class="ph"><h2>Доп. работы и материалы</h2></header><div class="pb">
 <div class="rb"><div class="rb-h"><b>Пиломатериалы · расчёт</b><b class="num" id="ct-lum-sum">—</b></div>
 {lumber_parts_html(rcv('lumber_parts', ''), 'rc_lumber_parts')}
+{vfloor}
 <div id="ct-lum-r" class="rb-calc muted small">Считаем…</div>
 <div id="ct-own-lum" class="fields own"{"" if own_lum else " hidden"}>
 {rnum('lumber_m3_roof', 'Крыша, м³', 'по таблице')}{rnum('lumber_m3_floor', 'Пол, м³', 'по таблице')}
@@ -324,7 +336,7 @@ JS = r'''
   // кровельные работы и пиломатериалы — расчёт на сервере (та же методика, что в КП)
   var rt=null, seq=0;
   function rcalc(){
-    var q=new URLSearchParams(); f.querySelectorAll('[name^=rc_]').forEach(function(el){q.set(el.name.slice(3),el.value);});
+    var q=new URLSearchParams(); f.querySelectorAll('[name^=rc_]').forEach(function(el){ if(el.type==='radio'&&!el.checked) return; q.set(el.name.slice(3),el.type==='checkbox'?(el.checked?'1':''):el.value);});
     var my=++seq;
     fetch('/roofcalc?'+q.toString(),{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(d){
       if(my!==seq) return;
@@ -334,9 +346,13 @@ JS = r'''
       $('ct-roof-sum').textContent=fmt(R.roof_cost);
       $('ct-lum-sum').textContent=fmt(R.lumber_cost);
       rr.innerHTML=(R.area_own?'Площадь крыши (своя): <b>'+fnum(R.area,2)+' м²</b>'
-        :'Площадь крыши = 2 ската × '+fnum(R.slope,2)+' м × '+fnum(R.length,2)+' м = <b>'+fnum(R.area,2)+' м²</b><br><span>конёк '+fnum(R.ridge,2)+' м, свес '+fnum(R.over,2)+' м</span>')
+        :(R.cover?'<b>'+R.cover+'</b> · под крышей '+fnum(R.roof_L,2)+' × '+fnum(R.roof_W,2)+' м<br>':'')
+          +'Площадь крыши = '+(R.shed?'1 скат':'2 ската')+' × '+fnum(R.slope,2)+' м × '+fnum(R.length,2)+' м = <b>'+fnum(R.area,2)+' м²</b><br><span>'+(R.shed?'подъём ':'конёк ')+fnum(R.rise,2)+' м, свес '+fnum(R.over,2)+' м</span>')
         +'<br>'+fnum(R.area,2)+' м² × '+fnum(R.rate)+' ₽ = <b>'+fmt(R.roof_cost)+'</b>';
       rl.innerHTML=window.lumberHtml(R);
+      var tn=$('ct-rtname'); if(tn) tn.textContent=R.type_name;
+      var rte=$('ct-rtype'), rtAuto=['','двускатная','односкатная','двускатная, единая над срубом и верандой','односкатная, единая над срубом и верандой'];
+      if(rte&&rtAuto.indexOf(rte.value.trim())>=0) rte.value=R.type_name+(R.ver_roof?', единая над срубом и верандой':'');
       rr.classList.remove('muted'); rl.classList.remove('muted');
       if(!rp.dataset.manual) setv(rp,R.roof_cost);
       var auto=rows.querySelector('.ex-row[data-auto]');

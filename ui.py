@@ -88,7 +88,7 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#24382b">
 <title>{e(title)} · Громов Лес CRM</title><link rel="stylesheet" href="/static/app.css?v=40"></head>
-<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=35"></script></body></html>'''
+<body data-csrf="{csrf}">{nav}<main class="wrap">{banner}{fl}{body}</main><script src="/static/app.js?v=36"></script></body></html>'''
 
 
 def login_page(error=''):

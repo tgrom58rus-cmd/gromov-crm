@@ -207,10 +207,10 @@ document.addEventListener('click', function (e) {
   if (was) { sel = null; } else {
     row.classList.add('sel'); sel = new Set(row.dataset.hl.split(','));
     // показать нужную группу, если спрятана
-    const need = {rafter: 'roof', batten: 'roof', 'beam-floor': 'floor', 'board-floor': 'floor', 'beam-ceiling': 'ceiling', 'board-ceiling': 'ceiling'};
+    const need = {rafter: 'roof', batten: 'roof', 'beam-floor': 'floor', 'board-floor': 'floor', 'beam-vfloor': 'floor', 'board-vfloor': 'floor', 'beam-ceiling': 'ceiling', 'board-ceiling': 'ceiling'};
     sel.forEach(function (t) { if (need[t] && hidden[need[t]]) setGroup(need[t], true); });
-    if (['beam-floor', 'board-floor', 'beam-ceiling', 'board-ceiling'].some(function (t) { return sel.has(t); }) && curView !== 'top') view('top', true);
-    if (sel.has('beam-floor') || sel.has('board-floor')) { if (groups.ceiling && groups.ceiling.visible) setGroup('ceiling', false); if (groups.roof && groups.roof.visible) setGroup('roof', false); }
+    if (['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor', 'beam-ceiling', 'board-ceiling'].some(function (t) { return sel.has(t); }) && curView !== 'top') view('top', true);
+    if (['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor'].some(function (t) { return sel.has(t); })) { if (groups.ceiling && groups.ceiling.visible) setGroup('ceiling', false); if (groups.roof && groups.roof.visible) setGroup('roof', false); }
     if (sel.has('beam-ceiling') || sel.has('board-ceiling')) { if (groups.roof && groups.roof.visible) setGroup('roof', false); }
   }
   paint();
