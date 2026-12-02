@@ -48,6 +48,7 @@ def from_query(q):
     S['d'] = '25-32' if g('d') == '25-32' else '20-25'
     S['cut'] = CODE_CUT.get(g('c'), g('c') if g('c') in CUT_CODE else 'чаша')
     S['flat'] = str(g('fc')) == '1'
+    S['fin'] = 'p' if g('fn') == 'p' else 'b'          # обработка бревна: с лубом (по умолчанию) / под рубанок
     S['part'] = g('p') if g('p') in ('1', '2') else 'none'
     S['part2'] = 'none' if g('p2') == 'n' else 'same'
     S['ext'] = {'v': 'veranda', 'o': 'overhang'}.get(g('e'), 'none')
@@ -138,7 +139,8 @@ def from_result(r):
                 R=float(g('ridge') or 0), d=g('D') or g('diameter') or '20-25', cut=g('cut_style') if g('cut_style') in CUT_CODE else 'чаша',
                 flat=bool(g('flat_crown')), part=part, part2='same' if g('partitions2', True) else 'none', ext=ext,
                 vl=float(g('veranda_length') or 2), vw=float(g('veranda_width') or 4), ol=float(g('overhang_length') or 2),
-                side='long' if g('extension_side') == 'long' else 'short', vwarm=bool(g('veranda_warm')))
+                side='long' if g('extension_side') == 'long' else 'short', vwarm=bool(g('veranda_warm')),
+                fin='p' if g('finish') == 'plane' else 'b')
 
 
 def to_query(S):
@@ -149,6 +151,8 @@ def to_query(S):
     q['r'] = m(S['R']); q['d'] = S['d']; q['c'] = CUT_CODE.get(S['cut'], 'ch')
     if S['flat']:
         q['fc'] = 1
+    if S.get('fin') == 'p':
+        q['fn'] = 'p'
     if S['part'] in ('1', '2'):
         q['p'] = S['part']
         if int(S['floors']) == 2 and S['part2'] == 'none':
@@ -615,7 +619,7 @@ def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
     V = np.stack([lx, ly, lz], -1).reshape(-1, 3)
     N = np.stack([nx, np.zeros_like(nx), nz], -1).reshape(-1, 3)
     U = (A_ / math.tau).reshape(-1)
-    CAP = np.zeros(len(V))
+    CAP = -(1 + T_ * length).reshape(-1)     # боковая поверхность: −(1 + метры вдоль бревна); торцы — > 0
     idx = lambda i, j: i * RS + (j % RS)
     tris = []
     for i in range(hs):
@@ -645,6 +649,28 @@ def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
     tint = .9 + rnd.random() * .14
     seed = rnd.random() * 100
     return P, NN, U, CAP, np.array(tris), tint, seed, kind
+
+
+
+# Обработка бревна: «b» — с лубом (кору сняли, луб оставили: светлая древесина с полосами и пятнами луба вдоль бревна),
+# «p» — под рубанок (ровная светлая древесина). u — доля окружности, v — метры вдоль бревна.
+FIN_NAME = {'b': 'с лубом', 'p': 'под рубанок'}
+
+
+def _wood(u, v, seed, tint, fin='b', fine=True):
+    t = math.tau
+    if fin == 'p':
+        g = 1 + .02 * np.sin(v * .9 + u * t * 2 + seed)
+        if fine:
+            g = g + .035 * np.sin(u * t * 23 + seed) + .025 * np.sin(u * t * 51 + seed * 1.7)
+        return np.array([242, 192, 118], np.float32)[None] * (g * tint)[:, None]
+    a = np.sin(u * t * 3 + 1.6 * np.sin(v * .55 + seed) + seed * .7)
+    b = np.sin(u * t * 5 - v * .35 + seed * 1.9)
+    c = np.sin(v * 1.7 + u * t + seed * 2.3)
+    m = np.clip((.55 * a + .3 * b + .25 * c - .12) / .3, 0, .92)[:, None]          # где остался луб
+    col = np.array([242, 194, 116], np.float32)[None] * (1 - m) + np.array([152, 96, 44], np.float32)[None] * m
+    f = 1 + (.05 * np.sin(u * t * 41 + seed) + .03 * np.sin(u * t * 17 + v * .4 + seed) if fine else .03 * np.sin(u * t * 7 + v * .6 + seed))
+    return col * (f * tint)[:, None]
 
 
 _CTX = {}
@@ -784,7 +810,6 @@ def _render(S, width=1200, height=800, labels=True, title=True, view='out'):
     hit = np.isfinite(zbuf)
     HY, HX = np.nonzero(hit)
     tints_a = np.array(tints, np.float32); seeds_a = np.array(seeds, np.float32)
-    side = np.array([232, 176, 102], np.float32)
     KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166),
             'plate': (205, 165, 112), 'post': (214, 176, 122), 'brace': (226, 192, 140)}
     found_a = np.array([m[7] in KCOL for m in meshes])
@@ -801,8 +826,7 @@ def _render(S, width=1200, height=800, labels=True, title=True, view='out'):
         light = .74 + .08 * n[:, 1] + .46 * np.clip(n @ sun, 0, 1) + .1 * np.clip(n @ fill, 0, 1)
         if honest:   # честные грани освещены солнцем сильнее — приглушаем до тона обычной картинки
             light = .6 + .07 * n[:, 1] + .3 * np.clip(n @ sun, 0, 1) + .06 * np.clip(n @ fill, 0, 1)
-        grain = 1 + .055 * np.sin(u * math.tau * 9 + seed) + .035 * np.sin(u * math.tau * 23 + seed * 2.3) + .02 * np.sin(u * math.tau * 51 + seed)
-        col = side[None] * (grain * tint)[:, None]
+        col = _wood(u, np.maximum(-cr - 1, 0), seed, tint, S.get('fin', 'b'))
         rad = np.clip(cr - .0001, 0, 1)
         rings = 1 - .11 * (np.sin(rad * 48 + seed) > .55) - .05 * np.sin(rad * 17 + seed)
         capcol = np.where((rad > .9)[:, None], np.array([150, 102, 56], np.float32)[None], np.array([238, 205, 148], np.float32)[None] * rings[:, None])
@@ -1028,7 +1052,7 @@ def staff_bits(S):
     """Короткая подпись модели «для нас»: размер, этажи, крыша, веранда, дверь, окна."""
     m = lambda v: ('%g' % round(float(v), 2)).replace('.', ',')
     bits = [f"{'Дом' if S['type'] == 'дом' else 'Баня'} {m(max(S['L'], S['W']))} × {m(min(S['L'], S['W']))} м",
-            '2 этажа' if int(S['floors']) == 2 else '1 этаж']
+            '2 этажа' if int(S['floors']) == 2 else '1 этаж', FIN_NAME.get(S.get('fin', 'b'), 'с лубом')]
     if 'r' in S.get('sp', ''):
         bits.append(('односкатная' if S.get('rt') == 's' else 'двускатная') + (' с верандой' if S.get('rv') else ''))
     if S['ext'] == 'veranda':
@@ -1108,8 +1132,7 @@ def staff_mesh(S):
         if kind in KCOL:
             col = np.tile(np.array(KCOL[kind], float) * (tint if kind != 'found' else 1), (len(P), 1))
         else:
-            grain = 1 + .05 * np.sin(U * math.tau * 9 + seed)
-            col = np.array([226, 168, 96], float)[None] * (grain * tint)[:, None]
+            col = _wood(U, np.maximum(-CAP - 1, 0), seed, tint, S.get('fin', 'b'), fine=False).astype(float)
             col = np.where((CAP > 0)[:, None], np.where((CAP > .9)[:, None], np.array([196, 150, 98.]), np.array([238, 205, 148.])), col)
         # треугольники — против часовой стрелки снаружи (как ждёт three.js)
         t = np.asarray(tris)

@@ -156,6 +156,7 @@ def _params(r):
               else [('Высота стен', f"{_m(r['H'])} м")]),
             ('Рубленые фронтоны', f"{_m(r['ridge'])} м" if r['ridge'] else 'без фронтонов'),
             ('Бревно', {'20-25': '20–25 см', '25-32': '25–32 см'}.get(r['D'], r['D'])),
+            ('Обработка бревна', 'под рубанок' if r.get('finish') == 'plane' else 'с лубом'),
             *([('Вид рубки', CUT_STYLES[r['cut_style']])] if r.get('cut_style') in CUT_STYLES else []),
             ('Перегородки', (f"{r['partition_count']} шт. · {partition_label(r['partition_count'], r['L'], r['W'])}" if r.get('partition_count') else f"{_m(r['partition_length'])} м") if r.get('partitions') else 'нет')]
     if r.get('veranda_length'):

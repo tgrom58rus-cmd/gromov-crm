@@ -37,7 +37,7 @@ def parse_number(value,field):
         raise ValueError(f'Введите число {"больше 0" if field in ("length","width","height","height2") else "от 0"} до {LIMITS[field]}. Можно использовать запятую.') from None
 def rub(n):return int(Decimal(str(n)).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 def fmt(n):return f'{rub(n):,}'.replace(',',' ')
-def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=False,delivery_mode='pickup',city=None,distance=None,floors=1,balcony_length=0,balcony_width=0,extension_mode='none',overhang_length=0,flat_crown=False,partitions=False,partition_length=0,height2=None,partitions2=True,extension_side='short'):
+def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=False,delivery_mode='pickup',city=None,distance=None,floors=1,balcony_length=0,balcony_width=0,extension_mode='none',overhang_length=0,flat_crown=False,partitions=False,partition_length=0,height2=None,partitions2=True,extension_side='short',tariff_add=0):
     if isinstance(floors,bool) or str(floors) not in ('1','2'):raise ValueError('Выберите 1 или 2 этажа.')
     floors=int(floors)
     # Второй этаж может быть другой высоты; не указана — как первый.
@@ -65,10 +65,12 @@ def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=F
     partition_area=partition_length*(H+(H2 if partitions2 else 0))
     # Бревно 25–32 см — всегда 4500, любой размер. 20–25 см: 4500, если хотя бы одна сторона больше 6 м, иначе 3500.
     wall_tariff=TARIFF_WALL_LONG if (D=='25-32' or max(L,W)>6) else TARIFF_WALL_STD
+    # Бревно под рубанок (только CRM): +500 ₽ к тарифам за метр — стены, перегородки, фронтоны, веранда, выносы.
+    wall_tariff+=tariff_add
     partition_cost=rub(partition_area*wall_tariff)
     srub_cost=rub(wall_area*wall_tariff)+partition_cost
     # Выносы и веранда: бревно 25–32 см — 4500 за метр, 20–25 см — 3500.
-    log_meter_price=TARIFF_WALL_LONG if D=='25-32' else LOG_METER_PRICE
+    log_meter_price=(TARIFF_WALL_LONG if D=='25-32' else LOG_METER_PRICE)+tariff_add
     # Выносы: каждое из двух брёвен-выпусков выходит от стены на указанную длину.
     overhang_cost=rub(overhang_length*2*log_meter_price)
     # Рубленые фронтоны: площадь треугольника = (основание × высота) / 2, фронтонов два, × тариф стен.

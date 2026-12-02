@@ -185,7 +185,8 @@ def spec_line(r, data):
                      else f"высота стен {_m(r['H'])} м")
         parts.append(f"рубленые фронтоны высотой {_m(r['ridge'])} м" if r['ridge'] else 'без фронтонов')
         dia = {'20-25': '20–25 см', '25-32': '25–32 см'}.get(r['D'], r['D'])
-        parts.append(f'бревно: {wood}, естественной влажности, окорённое, диаметр {dia}')
+        fin = 'под рубанок' if r.get('finish') == 'plane' else 'окорённое с сохранением луба'
+        parts.append(f'бревно: {wood}, естественной влажности, {fin}, диаметр {dia}')
         if r.get('cut_style') in CUT_STYLES:
             parts.append(f"рубка {CUT_STYLES[r['cut_style']]}")
         if r.get('partitions'):

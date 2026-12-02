@@ -324,7 +324,7 @@ document.addEventListener('change', function (e) {
                 'partition_length', 'partitions2', 'extension_mode', 'extension_side', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
                 'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling',
-                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h', 'roof_type', 'roof_ver', 'ver_floor', 'ver_warm', 'st_own'];
+                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h', 'roof_type', 'roof_ver', 'ver_floor', 'ver_warm', 'st_own', 'finish'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {

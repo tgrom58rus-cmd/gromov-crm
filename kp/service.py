@@ -61,8 +61,10 @@ def calculate(p):
                    overhang_length=ol, flat_crown=p.get('flat_crown') in ('1', 'on', True, 'true'), delivery_mode=mode,
                    city=city, distance=distance, floors=floors, height2=H2,
                    partitions2=(p.get('partitions2', 'same') != 'none') if floors == 2 else True,
-                   extension_side='long' if (ext != 'none' and p.get('extension_side') == 'long') else 'short')
+                   extension_side='long' if (ext != 'none' and p.get('extension_side') == 'long') else 'short',
+                   tariff_add=PLANE_ADD if p.get('finish') == 'plane' else 0)
     r['project_type'] = kind
+    r['finish'] = 'plane' if p.get('finish') == 'plane' else 'bast'
     if ext == 'veranda' and str(p.get('ver_warm') or '') in ('1', 'on', 'true'):
         warm(r)
     if pc:
@@ -72,14 +74,16 @@ def calculate(p):
     return r
 
 
+PLANE_ADD = 500   # бревно под рубанок: + к тарифам за метр (решение владельца 02.12)
+FINISH_NAME = {'bast': 'с лубом', 'plane': 'под рубанок'}
 WARM_ROWS = 4    # веранда «под тёплую»: 4 венца снизу по открытым сторонам
 
 
 def warm(r):
     """Веранда под тёплую (только CRM): + 4 венца × (2 боковые стороны + лицевая) × цена метра бревна веранды.
     Сумма входит в строку «Веранда» (решение владельца 02.12); сборка 30 % и итог пересчитываются."""
-    from .calculator import ASSEMBLY_PERCENT, LOG_METER_PRICE, TARIFF_WALL_LONG, rub
-    per_m = TARIFF_WALL_LONG if r['D'] == '25-32' else LOG_METER_PRICE
+    from .calculator import ASSEMBLY_PERCENT, rub
+    per_m = r['log_meter_price']    # уже с +500, если под рубанок
     metres = WARM_ROWS * (2 * r['veranda_length'] + r['veranda_width'])
     add = rub(metres * per_m)
     r['veranda_warm'], r['veranda_warm_m'], r['veranda_warm_cost'] = True, metres, add
@@ -104,7 +108,7 @@ def object_line(r):
     s = f"{typ} {pdf_quote._m(r['L'])}×{pdf_quote._m(r['W'])}"
     if int(r.get('floors', 1)) == 2:
         s += ', 2 этажа'
-    s += ', d ' + DIAMETER_LABELS.get(r['D'], r['D'])
+    s += ', d ' + DIAMETER_LABELS.get(r['D'], r['D']) + (', под рубанок' if r.get('finish') == 'plane' else '')
     if r.get('veranda_length'):
         s += f", веранда {pdf_quote._m(r['veranda_length'])}×{pdf_quote._m(r['veranda_width'])}" + (' под тёплую' if r.get('veranda_warm') else '')
     elif r.get('overhang_length'):
@@ -136,7 +140,7 @@ def client_text(r, items, client_name='', valid_until='', model_url='', note='')
     typ = (r.get('project_type') or 'баня').lower()
     two = int(r.get('floors', 1)) == 2
     spec = [f"{typ} {_mm(r['L'])}×{_mm(r['W'])} м" + (', 2 этажа' if two else ''),
-            'бревно ' + DIAMETER_LABELS.get(r['D'], r['D'])]
+            'бревно ' + DIAMETER_LABELS.get(r['D'], r['D']) + (', под рубанок' if r.get('finish') == 'plane' else ', с лубом')]
     if r.get('cut_style') in CUT_STYLES:
         spec.append('рубка ' + CUT_STYLES[r['cut_style']])
     if r.get('ridge'):

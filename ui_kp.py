@@ -7,7 +7,7 @@ from kp.delivery import CITIES
 from ui import max_button, page
 
 DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '4', 'height': '2.5', 'height2': '2.2', 'ridge': '2',
-            'diameter': '20-25', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
+            'diameter': '20-25', 'finish': 'bast', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
             'extension_mode': 'none', 'extension_side': 'short', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
             'delivery_mode': 'pickup', 'city': '', 'distance': '',
             'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': '',
@@ -62,6 +62,7 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 {_num('ridge', p['ridge'], 'Рубленые фронтоны, м (0 — без)')}
 <label>Бревно<select name="diameter"><option value="20-25"{" selected" if p["diameter"] == "20-25" else ""}>20–25 см</option><option value="25-32"{" selected" if p["diameter"] == "25-32" else ""}>25–32 см</option></select></label>
 <label>Рубка<select name="cut_style">{''.join(f'<option value="{v}"{" selected" if p["cut_style"] == v else ""}>{t}</option>' for v, t in (("чаша", "В чашу"), ("дикий", "Дикий стиль"), ("лапа", "В лапу")))}</select></label>
+<label>Обработка бревна<select name="finish">{''.join(f'<option value="{v}"{" selected" if (p.get("finish") or "bast") == v else ""}>{t}</option>' for v, t in (("bast", "С лубом (кору сняли)"), ("plane", "Под рубанок (+500 ₽/м к тарифам)")))}</select></label>
 <label class="check-row"><input type="checkbox" name="flat_crown" value="1"{" checked" if p["flat_crown"] else ""}> Первый венец в плоскость</label></div></div></section>
 
 <section class="panel"><header class="ph"><h2>Перегородки и веранда</h2></header><div class="pb">
@@ -221,7 +222,7 @@ body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed
 <label>Обвязка (брус), мм<input data-o="tsec" placeholder="150x150"></label>
 <label>Раскосы, мм<input data-o="dsec" placeholder="50x150"></label></div>
 <button type="button" class="c" id="own-reset">Сбросить свои</button></details><div id="spec-body"></div></aside></div>
-<script type="module" src="/static/staff3d.js?v=10"></script></body></html>'''
+<script type="module" src="/static/staff3d.js?v=11"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):
