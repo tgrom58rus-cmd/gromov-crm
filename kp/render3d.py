@@ -62,6 +62,7 @@ def from_query(q):
         wins = [w for w in str(g('w') or '').split(',') if w in WIN_CODES][:4]
         S['wins'] = wins[:int(_f(g('wn'), len(wins), 0, 4))]
         S['ww'] = _f(g('ww'), .5, .3, 1.5); S['wh'] = _f(g('wh'), .4, .2, 1.2)
+        S['rc'] = {k: str(g(k))[:12] for k in RC_OWN if g(k) not in (None, '')}
     return S
 
 
@@ -228,6 +229,8 @@ def build_logs(S):
 
 # ------------------------------------------------------------------ только CRM «для нас»: проёмы, крыша, пол, потолок
 BOARD_KINDS = ('board', 'beam', 'rafter', 'batten')
+RC_OWN = ('roof_rate', 'roof_area', 'roof_sum', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling', 'lumber_m3',
+          'lumber_price', 'lumber_sum')
 WIN_CODES = ('lf', 'lb', 'sf', 'sb')       # окно: длинная/короткая стена, лицевая (видна на картинке) / задняя
 WIN_FACE = {'lf': 'z+', 'lb': 'z-', 'sf': 'x+', 'sb': 'x-'}
 
@@ -363,6 +366,7 @@ def _boards(S, info, view):
     def box(c, u, v, w, hu, hv, hw, kind):
         M.append(_obox((c[0], c[1] + lift, c[2]), u, v, w, hu, hv, hw, kind, .92 + rnd.random() * .14))
         G.append('roof' if kind in ('rafter', 'batten') else grp[0])
+        info.setdefault('blens', []).append(2 * hu)
 
     yL = lambda i: r + i * p
     inA, inB = A - .12, B - .12                       # внутри стен (концы прячутся в брёвнах)
@@ -756,9 +760,51 @@ def _cached(query, width, height, labels, title):
     return render(from_query(dict(parse_qsl(query))), width, height, labels, title)
 
 
+def _disk():
+    """Папка кэша картинок на диске (переживает перезапуск): DATA_DIR/cache3d."""
+    import os
+    base = os.getenv('DATA_DIR', '/data' if Path('/data').exists() else str(ROOT.parent / 'data'))
+    d = Path(base) / 'cache3d'
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    except OSError:
+        return None
+
+
+_VER = None
+
+
+def _ver():
+    global _VER
+    if _VER is None:
+        import hashlib
+        _VER = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:10]
+    return _VER
+
+
 def png(S, width=1200, height=800, labels=True, title=True):
-    """PNG по параметрам (кэш по ссылке модели)."""
-    return _cached(to_query(S), int(width), int(height), bool(labels), bool(title))
+    """PNG по параметрам: кэш в памяти + на диске (КП, PDF и договор с тем же срубом — без повторной отрисовки)."""
+    import hashlib
+    query = to_query(S)
+    key = hashlib.sha1(f'{_ver()}|{query}|{int(width)}|{int(height)}|{bool(labels)}|{bool(title)}'.encode()).hexdigest()
+    d = _disk()
+    f = d / (key + '.png') if d else None
+    if f is not None and f.is_file():
+        try:
+            return f.read_bytes()
+        except OSError:
+            pass
+    data = _cached(query, int(width), int(height), bool(labels), bool(title))
+    if f is not None:
+        try:
+            tmp = f.with_suffix('.tmp'); tmp.write_bytes(data); tmp.replace(f)
+            files = sorted(d.glob('*.png'), key=lambda x: x.stat().st_mtime)
+            for old in files[:-250]:     # не больше 250 картинок (~100 МБ)
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return data
 
 
 DEFAULT_SITE = 'https://xn--b1abhxdlbnp.xn--p1ai'     # громовлес.рф (старый адрес bana-1-timmm.mia0.amvera.tech тоже работает)
@@ -802,6 +848,9 @@ def staff_from(r, p):
     wn = int(roofcalc._f(g('win_n'), 0)) if g('win_n') else 0
     q['w'] = ','.join(g(f'win{i}') if g(f'win{i}') in WIN_CODES else 'lf' for i in range(1, min(wn, 4) + 1))
     q['wn'] = min(wn, 4)
+    for k in RC_OWN:
+        if g(k):
+            q[k] = g(k)
     from urllib.parse import parse_qsl
     full = dict(parse_qsl(to_query(S)))
     full.update({k: ('%g' % v if isinstance(v, float) else v) for k, v in q.items() if v != ''})
@@ -811,7 +860,7 @@ def staff_from(r, p):
 def staff_query(S):
     m = lambda x: ('%g' % round(float(x), 2))
     q = dict(sx=1, sp=S.get('sp', ''), rh=m(S['rh']), ro=m(S['ro']), dr=S.get('door', ''), dw=m(S['dw']), dh=m(S['dh']),
-             wn=len(S.get('wins') or ()), w=','.join(S.get('wins') or ()), ww=m(S['ww']), wh=m(S['wh']))
+             wn=len(S.get('wins') or ()), w=','.join(S.get('wins') or ()), ww=m(S['ww']), wh=m(S['wh']), **(S.get('rc') or {}))
     return to_query(S) + '&' + urlencode(q)
 
 
@@ -846,9 +895,37 @@ def staff_mesh(S):
     binfo = dict(info, lift=lift)
     bm = _boards(S, binfo, '3d')
     meshes += bm; groups += binfo.get('bgroups', [])
+    lens = [ln for ln, *_ in logs] + [0] * (len(meshes) - len(logs) - len(bm)) + binfo.get('blens', [])
+    m_ = lambda v, d=2: (('%.' + str(d) + 'f') % v).rstrip('0').rstrip('.').replace('.', ',')
+    LOGN = {'wall': 'Бревно стены', 'crown': 'Первый венец в плоскость', 'gable': 'Бревно фронтона', 'part': 'Бревно перегородки', 'ver': 'Бревно веранды'}
+    tags, labels, tag_i, lab_i = [], [], {}, {}
+
+    def idx(store, d, v):
+        if v not in d:
+            d[v] = len(store); store.append(v)
+        return d[v]
+
+    def describe(i, kind, g, P):
+        L_ = lens[i]
+        if kind == 'found':
+            return 'found', 'Ленточный фундамент — только для вида'
+        if kind in BOARD_KINDS:
+            where = {'floor': 'пола', 'ceiling': 'потолка'}.get(g, '')
+            if kind == 'rafter':
+                return 'rafter', f'Стропило 50×150 · {m_(L_)} м'
+            if kind == 'batten':
+                return 'batten', f'Обрешётка 25×100 · {m_(L_)} м'
+            if kind == 'beam':
+                return 'beam-' + g, f'Балка {where} 100×150 · {m_(L_)} м'
+            return 'board-' + g, f"Доска {where} {'40' if g == 'floor' else '25'} мм · {m_(L_)} м"
+        if kind == 'ver' and np.ptp(P[:, 1]) > 1:
+            return 'ver', f'Столб веранды · {m_(L_)} м'
+        return kind, f'{LOGN.get(kind, "Бревно")} · {m_(L_)} м'
+
     KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166)}
     acc = {g: ([], [], [], [], 0) for g in MESH_GROUPS}
-    for (P, N, U, CAP, tris, tint, seed, kind), g in zip(meshes, groups):
+    elems, stats = {}, {}
+    for mi, ((P, N, U, CAP, tris, tint, seed, kind), g) in enumerate(zip(meshes, groups)):
         if kind in KCOL:
             col = np.tile(np.array(KCOL[kind], float) * (tint if kind != 'found' else 1), (len(P), 1))
         else:
@@ -862,10 +939,15 @@ def staff_mesh(S):
         flip = (gn * vn).sum(1) < 0
         t = t.copy(); t[flip] = t[flip][:, [0, 2, 1]]
         Ps, Ns, Cs, Ts, off = acc[g]
+        tg, lb = describe(mi, kind, g, P)
+        el = (sum(len(x) for x in Ts), off, idx(tags, tag_i, tg), idx(labels, lab_i, lb))
+        elems.setdefault(g, []).append(el)
+        stat = stats.setdefault(tg, [0, 0.0, set()]); stat[0] += 1; stat[1] += lens[mi]; stat[2].add(round(lens[mi], 2))
         Ps.append(P); Ns.append(N); Cs.append(col); Ts.append(t + off)
         acc[g] = (Ps, Ns, Cs, Ts, off + len(P))
     head = {'groups': [], 'A': info['A'], 'B': info['B'], 'top': info['top'] + lift, 'lift': lift,
-            'extX': info['extX'], 'extZ': info['extZ'], 'roof_top': binfo.get('roof_top', info['top']) + lift}
+            'extX': info['extX'], 'extZ': info['extZ'], 'roof_top': binfo.get('roof_top', info['top']) + lift,
+            'tags': tags, 'labels': labels, 'dims': _dims(S, info, lift), 'spec': _spec(S, info, stats)}
     bufs = []
     for g in MESH_GROUPS:
         Ps, Ns, Cs, Ts, off = acc[g]
@@ -873,11 +955,111 @@ def staff_mesh(S):
             continue
         P = np.round(np.vstack(Ps) * 1000).astype('<i2'); N = np.round(np.clip(np.vstack(Ns), -1, 1) * 127).astype('i1')
         C = np.clip(np.vstack(Cs), 0, 255).astype('u1'); T = np.vstack(Ts).astype('<u4')
-        head['groups'].append({'name': g, 'n': int(off), 'm': int(len(T))})
+        head['groups'].append({'name': g, 'n': int(off), 'm': int(len(T)), 'el': elems.get(g, [])})
         for arr in (P, N, C, T):
             b = arr.tobytes(); bufs.append(b + b'\0' * (-len(b) % 4))
     hj = json.dumps(head).encode(); hj += b' ' * (-len(hj) % 4)
     return struct.pack('<I', len(hj)) + hj + b''.join(bufs)
+
+
+def _num(v, d=2):
+    s_ = (('%.' + str(d) + 'f') % v).rstrip('0').rstrip('.') if isinstance(v, float) else str(v)
+    if '.' not in s_ and len(s_) > 4 and s_.lstrip('-').isdigit():
+        s_ = f'{int(s_):,}'.replace(',', ' ')
+    return s_.replace('.', ',')
+
+
+def _dims(S, info, lift):
+    """Подписи размеров в 3D: точка и текст (группа — чтобы прятать вместе с крышей)."""
+    A, B, top = info['A'], info['B'], info['top'] + lift
+    eX, eZ = info['extX'], info['extZ']
+    two = int(S['floors']) == 2
+    d = [{'t': f"{_num(float(A))} м", 'p': [0, .05, B / 2 + eZ + .9]},
+         {'t': f"{_num(float(B))} м", 'p': [A / 2 + eX + .9, .05, 0]},
+         {'t': (f"{_num(S['H1'])} + {_num(S['H2'])} м" if two else f"{_num(S['H1'])} м"), 'p': [-A / 2 - .7, (lift + top) / 2, B / 2 + .5]}]
+    if 'r' in S.get('sp', ''):
+        d.append({'t': f"конёк {_num(S['rh'])} м · свес {_num(S['ro'])} м", 'p': [-A / 2 - .4, top + S['rh'] + .35, 0], 'g': 'roof'})
+    for f, c, w, y0, y1, k in info.get('ops') or ():
+        p = [c, (y0 + y1) / 2 + lift, B / 2 + .35] if f == 'z+' else [c, (y0 + y1) / 2 + lift, -B / 2 - .35] if f == 'z-' else \
+            [A / 2 + .35, (y0 + y1) / 2 + lift, c] if f == 'x+' else [-A / 2 - .35, (y0 + y1) / 2 + lift, c]
+        d.append({'t': (f"дверь {_num(w)} × {_num(S['dh'])}" if k == 'door' else f"окно {_num(w)} × {_num(S['wh'])}"), 'p': p, 'op': 1})
+    if S['ext'] == 'veranda':
+        lng = S.get('side') == 'long'
+        d.append({'t': f"веранда {_num(S['vl'])} × {_num(float(A if lng else B))} м",
+                  'p': [0, lift + .1, B / 2 + S['vl'] / 2] if lng else [A / 2 + S['vl'] / 2, lift + .1, 0]})
+    elif S['ext'] == 'overhang':
+        d.append({'t': f"выносы {_num(S['ol'])} м", 'p': [0, top + .3, B / 2 + S['ol'] / 2] if S.get('side') == 'long' else [A / 2 + S['ol'] / 2, top + .3, 0]})
+    return d
+
+
+def _spec(S, info, stats):
+    """Панель «Что считаем»: те же цифры, что в блоке «Крыша и пиломатериалы» КП, плюс счёт деталей по модели."""
+    from . import roofcalc
+    A, B = info['A'], info['B']
+    sp = S.get('sp', '')
+    rub = lambda v: _num(int(round(v))) + ' ₽'
+
+    def cnt(tag, unit='шт'):
+        st = stats.get(tag)
+        if not st:
+            return None
+        n, tot, ls = st
+        each = (' × ' + _num(next(iter(ls))) + ' м') if len(ls) == 1 else ''
+        if unit == 'рядов':
+            unit = 'ряд' if n % 10 == 1 and n % 100 != 11 else 'ряда' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'рядов'
+        return f'{n} {unit}{each} · {_num(tot, 1)} п.м'
+
+    sec = []
+    rows = [{'t': 'Размер', 'v': f"{_num(float(A))} × {_num(float(B))} м · {'2 этажа' if int(S['floors']) == 2 else '1 этаж'}"},
+            {'t': 'Площадь по осям', 'v': f'{_num(A * B, 1)} м²'},
+            {'t': 'Венцов по высоте', 'v': str(info['n'])}]
+    logs_n = sum(stats.get(t, [0, 0])[0] for t in ('wall', 'crown', 'gable', 'part', 'ver'))
+    logs_m = sum(stats.get(t, [0, 0.0])[1] for t in ('wall', 'crown', 'gable', 'part', 'ver'))
+    rows.append({'t': 'Брёвен в модели', 'v': f'{logs_n} шт · {_num(logs_m, 1)} п.м', 'hl': ['wall', 'crown', 'gable', 'part', 'ver']})
+    if stats.get('gable'):
+        rows.append({'t': 'Фронтоны', 'v': cnt('gable'), 'hl': ['gable']})
+    if stats.get('part'):
+        rows.append({'t': 'Перегородки', 'v': cnt('part'), 'hl': ['part']})
+    if stats.get('ver'):
+        rows.append({'t': 'Веранда / выносы', 'v': cnt('ver'), 'hl': ['ver']})
+    sec.append({'h': 'Сруб', 'rows': rows})
+    ops = info.get('ops') or []
+    rows = []
+    dr = [o for o in ops if o[5] == 'door']
+    if dr:
+        rows.append({'t': 'Дверь', 'v': f"{_num(dr[0][2])} × {_num(S['dh'])} м · {'длинная' if S['door'] == 'l' else 'короткая'} стена"})
+    wn = [o for o in ops if o[5] == 'win']
+    if S.get('wins'):
+        v = f"{len(wn)} шт · {_num(S['ww'])} × {_num(S['wh'])} м"
+        if len(wn) < len(S['wins']):
+            v += f' · не поместилось: {len(S["wins"]) - len(wn)}'
+        rows.append({'t': 'Окна', 'v': v})
+    if rows:
+        sec.append({'h': 'Проёмы (только отверстия)', 'rows': rows})
+    p = {'roof_ridge': str(S.get('rh', '')), 'roof_over': str(S.get('ro', '')),
+         'lumber_parts': ','.join(k for c, k in (('r', 'roof'), ('f', 'floor'), ('c', 'ceiling')) if c in sp) or 'none'}
+    p.update(S.get('rc') or {})
+    R = roofcalc.calc(S['L'], S['W'], int(S['floors']), S['R'], p)
+    rows = [{'t': 'Площадь', 'v': (f"{_num(R['area'])} м² (своя)" if R['area_own'] else f"2 × {_num(R['slope'])} × {_num(R['length'])} = {_num(R['area'])} м²")},
+            {'t': 'Конёк / свес', 'v': f"{_num(R['ridge'])} м / {_num(R['over'])} м"},
+            {'t': 'Кровельные работы', 'v': (rub(R['roof_cost']) + ' (своя сумма)') if R['roof_own'] else f"{_num(R['area'])} м² × {_num(R['rate'])} ₽ = {rub(R['roof_cost'])}", 'b': 1}]
+    if 'r' in sp:
+        rows += [{'t': 'Стропила 50×150', 'v': cnt('rafter'), 'hl': ['rafter']},
+                 {'t': 'Обрешётка 25×100', 'v': cnt('batten', 'рядов'), 'hl': ['batten']}]
+    sec.append({'h': 'Крыша · двускатная', 'rows': rows, 'g': 'roof'})
+    for g, h in (('floor', 'Пол'), ('ceiling', 'Потолок')):
+        if (g[0] if g == 'floor' else 'c') not in sp:
+            continue
+        rows = [{'t': 'Балки 100×150', 'v': cnt('beam-' + g), 'hl': ['beam-' + g]},
+                {'t': 'Доска ' + ('40 мм' if g == 'floor' else '25 мм'), 'v': cnt('board-' + g), 'hl': ['board-' + g]}]
+        sec.append({'h': h, 'rows': [x for x in rows if x['v']], 'g': g})
+    rows = [{'t': {'крыша': 'Крыша', 'пол': 'Пол', 'потолок': 'Потолок'}[x['name']], 'v': f"{_num(x['m3'])} м³" + (' (своё)' if x['own'] else ''),
+             'hl': {'roof': ['rafter', 'batten'], 'floor': ['beam-floor', 'board-floor'], 'ceiling': ['beam-ceiling', 'board-ceiling']}[x['key']]}
+            for x in R['groups'] if x['on']]
+    rows.append({'t': 'Итого', 'v': f"{_num(R['m3'])} м³ ({R['m3_src']}) × {_num(R['lumber_price'])} ₽ = {rub(R['lumber_cost'])}"
+                 + (' · своя сумма' if R['lumber_own'] else ''), 'b': 1})
+    sec.append({'h': 'Пиломатериалы', 'rows': rows})
+    return {'sections': sec, 'note': 'Те же цифры, что в блоке «Крыша и пиломатериалы» в КП. Нажмите строку — детали подсветятся на модели.'}
 
 
 @lru_cache(maxsize=8)

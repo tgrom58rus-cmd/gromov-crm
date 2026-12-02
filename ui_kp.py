@@ -124,10 +124,9 @@ def staff_3d_html(p):
         cur = p.get(f'win{i}') or DEFAULTS[f'win{i}']
         opts = ''.join(f'<option value="{v}"{" selected" if v == cur else ""}>{t}</option>' for v, t in WIN_OPTS)
         return f'<div class="if-w{i}"><label>Окно {i}<select name="win{i}">{opts}</select></label></div>'
-    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⟳ Покрутить в 3D</a></header><div class="pb">
-<p class="muted small" style="margin-top:0">Клиент не видит. «Покрутить в 3D» — модель можно вращать, приближать, включать и выключать крышу, потолок, пол.</p>
-<div class="kp-3d-img"><img id="kp-st-out" alt="3D: снаружи, с крышей" hidden><span id="kp-st-out-w" class="muted">Появится после расчёта…</span></div>
-<div class="kp-3d-img" style="margin-top:10px"><img id="kp-st-top" alt="3D: сверху без крыши — пол и потолок" hidden><span id="kp-st-top-w" class="muted"></span></div>
+    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⤢ На весь экран</a></header><div class="pb">
+<p class="muted small" style="margin-top:0">Клиент не видит. Крутите мышью или пальцем, наведите на деталь — её размер; «Расчёт» — стропила, обрешётка, доски, м³ и суммы.</p>
+<div class="kp-3d-frame"><iframe id="kp-st-frame" title="3D для нас" loading="lazy"></iframe><span id="kp-st-wait" class="muted">Появится после расчёта…</span></div>
 <p class="muted small">Крыша — стропила и обрешётка, пол и потолок — балки и доски: показываем то, что отмечено в «Пиломатериалах» ниже. Без кровли, металла и утепления. Дверь и окна — только проёмы.</p>
 <b class="small">Дверной проём</b>
 {_radio('door', p.get('door', 'short'), [('', 'Без проёма'), ('short', 'На короткой стене'), ('long', 'На длинной стене')])}
@@ -140,39 +139,68 @@ def staff_3d_html(p):
 </div></section>'''
 
 
-def staff_3d_page(S):
-    """Отдельная страница: вращаемая 3D «для нас» (three.js). Без цен; только для сотрудников (за входом в CRM)."""
+def staff_3d_page(S, embed=False):
+    """Вращаемая 3D «для нас» (three.js): детали по наведению, размеры, расчёт крыши и пиломатериалов с подсветкой.
+    embed — встроенная в форму КП (компактно, расчёт по кнопке). Только для сотрудников (за входом в CRM)."""
     m = lambda v: ('%g' % round(float(v), 2)).replace('.', ',')
     kind = 'Дом' if S['type'] == 'дом' else 'Баня'
     bits = [f"{kind} {m(S['L'])} × {m(S['W'])} м", '2 этажа' if int(S['floors']) == 2 else '1 этаж']
     if S.get('door'):
-        bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м на {'длинной' if S['door'] == 'l' else 'короткой'} стене")
+        bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м")
     if S.get('wins'):
-        bits.append(f"окна: {len(S['wins'])} × {m(S['ww'])} × {m(S['wh'])} м")
-    chips = ''.join(f'<button type="button" class="c" data-g="{g}">{t}</button>'
+        bits.append(f"окна {len(S['wins'])} шт")
+    chips = ''.join(f'<button type="button" class="c" data-g="{g}" hidden>{t}</button>'
                     for g, t in (('roof', 'Крыша'), ('ceiling', 'Потолок'), ('floor', 'Пол'), ('found', 'Фундамент')))
+    views = ''.join(f'<button type="button" class="c v{" on" if k == "out" else ""}" data-view="{k}">{t}</button>'
+                    for k, t in (('out', 'Снаружи'), ('top', 'Сверху'), ('front', 'Длинная стена'), ('side', 'Короткая стена'), ('back', 'Сзади')))
+    extra = ('<button type="button" class="c t" data-t="see">Стены насквозь</button><button type="button" class="c t on" data-t="dims">Размеры</button>'
+             f'<button type="button" class="c t{"" if embed else " on"}" data-t="spec">Расчёт</button>'
+             + ('<button type="button" class="c t" data-t="full">⤢ На весь экран</button>' if embed else ''))
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#24382b"><title>3D для нас · {e(bits[0])} · Громов Лес CRM</title>
 <style>
 [hidden]{{display:none!important}}
-html,body{{margin:0;-webkit-user-select:none;user-select:none;height:100%;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#24382b;background:#f3ecdf}}
-.bar{{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 14px;background:#24382b;color:#f3ecdf}}
-.bar b{{font-size:16px}} .bar span{{opacity:.8;font-size:13px}} .bar a{{color:#f3ecdf}}
-.tools{{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;background:#efe6d4;border-bottom:1px solid #dccfb6}}
-.c{{font:inherit;font-size:14px;padding:7px 12px;border-radius:999px;border:1px solid #cdbd9c;background:#fffaf0;color:#7a6c57;cursor:pointer}}
-.c.on{{background:#5f7a52;border-color:#5f7a52;color:#fff}} .v{{background:#fff;color:#24382b}} .sep{{width:1px;background:#d6c8ab;margin:0 4px}}
-#v3d{{position:relative;height:calc(100% - 118px);min-height:320px;background:linear-gradient(#f4ede0,#e2d6be)}}
+html,body{{margin:0;height:100%;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#24382b;background:#f3ecdf}}
+body{{display:flex;flex-direction:column;-webkit-user-select:none;user-select:none}}
+.bar{{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:9px 14px;background:#24382b;color:#f3ecdf}}
+.bar b{{font-size:16px}} .bar span{{opacity:.82;font-size:13px}}
+.tools{{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;background:#efe6d4;border-bottom:1px solid #dccfb6}}
+.c{{font:inherit;font-size:13px;padding:6px 11px;border-radius:999px;border:1px solid #cdbd9c;background:#fffaf0;color:#7a6c57;cursor:pointer;white-space:nowrap}}
+.c.on{{background:#5f7a52;border-color:#5f7a52;color:#fff}} .c.v.on{{background:#24382b;border-color:#24382b}} .c.t.on{{background:#b07a3c;border-color:#b07a3c}}
+.sep{{width:1px;background:#d6c8ab;margin:0 3px}}
+.main{{flex:1;display:flex;min-height:0}}
+#v3d{{position:relative;flex:1;min-width:0;background:linear-gradient(#f4ede0,#e2d6be);overflow:hidden}}
 #v3d canvas{{display:block;width:100%;height:100%;touch-action:none}}
-#v3d-msg{{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#7a6c57}}
-.hint{{position:absolute;left:12px;bottom:10px;font-size:12px;color:#8a7a62;pointer-events:none}}
-@media (max-width:640px){{#v3d{{height:calc(100% - 160px)}}}}
+#v3d-msg{{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#7a6c57;pointer-events:none}}
+#dims{{position:absolute;inset:0;pointer-events:none;overflow:hidden}}
+.dim{{position:absolute;left:0;top:0;padding:2px 8px;border-radius:999px;background:#fffdf8;border:1px solid #d6c4a0;font-size:12px;font-weight:600;white-space:nowrap;color:#24382b}}
+.dim.op{{background:#24382b;color:#f3ecdf;border-color:#24382b}}
+#tip{{position:absolute;left:0;top:0;padding:5px 10px;border-radius:8px;background:#24382b;color:#fff;font-size:13px;pointer-events:none;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.18)}}
+.hint{{position:absolute;left:10px;bottom:8px;font-size:11.5px;color:#8a7a62;pointer-events:none}}
+#spec{{width:340px;flex:none;overflow:auto;background:#fffaf0;border-left:1px solid #dccfb6;display:none}}
+body.spec-open #spec{{display:block}}
+#spec h2{{margin:0;padding:12px 14px 4px;font-size:15px}}
+#spec section{{padding:6px 14px 8px;border-bottom:1px solid #efe4cf}}
+#spec h3{{margin:6px 0 4px;font-size:13px;color:#5f7a52;text-transform:uppercase;letter-spacing:.03em}}
+.row{{display:flex;justify-content:space-between;gap:10px;padding:5px 6px;margin:0 -6px;border-radius:6px;font-size:13px}}
+.row span{{color:#7a6c57}} .row b{{text-align:right;font-weight:600}}
+.row.b b{{color:#24382b;font-weight:700}} .row.hl{{cursor:pointer}} .row.hl:hover{{background:#f3ead8}}
+.row.hl span::before{{content:'◉ ';color:#d8c39b}} .row.sel{{background:#dcebd3}} .row.sel span::before{{color:#2f8a3a}}
+.note{{margin:10px 14px 16px;font-size:12px;color:#8a7a62}}
+body.embed .bar{{display:none}} body.embed .tools{{padding:6px 8px;gap:4px}} body.embed .c{{font-size:12px;padding:5px 9px}}
+body.embed #spec{{position:absolute;right:0;top:0;bottom:0;width:min(330px,85%);box-shadow:-6px 0 18px rgba(0,0,0,.12);z-index:3}}
+body.embed .main{{position:relative}} body.embed .hint{{display:none}}
+@media (max-width:760px){{.main{{flex-direction:column}} #spec{{width:auto;max-height:46%;border-left:0;border-top:1px solid #dccfb6}} .hint{{display:none}}}}
 </style>
 <script type="importmap">{{"imports":{{"three":"/static/three.module.min.js?v=1"}}}}</script></head>
-<body><div class="bar"><b>3D для нас</b><span>{e(' · '.join(bits))}</span><span>клиент не видит · без кровли, металла и утепления</span></div>
-<div class="tools">{chips}<i class="sep"></i><button type="button" class="c v" data-view="out">Вид снаружи</button><button type="button" class="c v" data-view="top">Сверху без крыши</button></div>
-<div id="v3d"><div id="v3d-msg">Загружаем модель…</div><div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой</div></div>
-<script type="module" src="/static/staff3d.js?v=2"></script></body></html>'''
+<body class="{"embed" if embed else "spec-open"}">
+<div class="bar"><b>3D для нас</b><span>{e(' · '.join(bits))}</span><span>клиент не видит · без кровли, металла и утепления</span></div>
+<div class="tools">{chips}<i class="sep"></i>{extra}<i class="sep"></i>{views}</div>
+<div class="main"><div id="v3d"><div id="dims"></div><div id="tip" hidden></div><div id="v3d-msg">Загружаем модель…</div>
+<div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой · наведите на деталь — её размер</div></div>
+<aside id="spec"><h2>Что считаем</h2><div id="spec-body"></div></aside></div>
+<script type="module" src="/static/staff3d.js?v=4"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

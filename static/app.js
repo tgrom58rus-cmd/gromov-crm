@@ -442,25 +442,21 @@ document.addEventListener('change', function (e) {
       im.src = '/kp/model.png?' + q;
     }, 700);
   }
-  // 3D «для нас»: две картинки по очереди (снаружи с крышей, потом сверху)
+  // 3D «для нас»: встроенная вращаемая модель; новые параметры — сообщением, без перезагрузки (камера остаётся)
   var stQ = '', stTimer = null;
   function staff(d) {
-    var o = document.getElementById('kp-st-out'), t = document.getElementById('kp-st-top');
-    if (!d.staff_q || !o || d.staff_q === stQ) return;
+    var fr = document.getElementById('kp-st-frame');
+    if (!d.staff_q || !fr || d.staff_q === stQ) return;
     stQ = d.staff_q; clearTimeout(stTimer);
     var op = document.getElementById('kp-st-open'); if (op) { op.href = '/kp/3d?' + d.staff_q; op.hidden = false; }
-    var ow = document.getElementById('kp-st-out-w'), tw = document.getElementById('kp-st-top-w');
-    ow.textContent = 'Рисуем модель…'; ow.hidden = false; o.classList.add('busy'); t.classList.add('busy');
     stTimer = setTimeout(function () {
-      var q = stQ;
-      var load = function (img, w, view, next) {
-        var im = new Image();
-        im.onload = function () { if (q !== stQ) return; img.src = im.src; img.hidden = false; w.hidden = true; img.classList.remove('busy'); if (next) next(); };
-        im.onerror = function () { if (q === stQ) w.textContent = 'Не получилось нарисовать модель'; };
-        im.src = '/kp/staff.png?' + q + '&view=' + view;
-      };
-      load(o, ow, 'out', function () { if (t.hidden) { tw.textContent = 'Рисуем вид сверху…'; tw.hidden = false; } load(t, tw, 'top'); });
-    }, 900);
+      if (!fr.getAttribute('src')) {
+        fr.src = '/kp/3d?embed=1&' + stQ;
+        fr.onload = function () { var w = document.getElementById('kp-st-wait'); if (w) w.hidden = true; };
+      } else if (fr.contentWindow) {
+        fr.contentWindow.postMessage({type: 'staff3d-q', q: stQ}, location.origin);
+      }
+    }, 500);
   }
   function vis() {
     var wn = +val('win_n') || 0; for (var wi = 1; wi <= 4; wi++) show('.if-w' + wi, wi <= wn);

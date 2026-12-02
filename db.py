@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS tasks(
   id INTEGER PRIMARY KEY, client_id INTEGER, user_id INTEGER, title TEXT, due REAL, done REAL,
   notified REAL, created REAL, created_by INTEGER);
 CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks(done, due);
+CREATE INDEX IF NOT EXISTS ix_tasks_client ON tasks(client_id, done, due);
+CREATE INDEX IF NOT EXISTS ix_quotes_created ON quotes(created);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS contracts(
   id INTEGER PRIMARY KEY, client_id INTEGER, quote_id INTEGER, number TEXT, price INTEGER DEFAULT 0,

@@ -78,7 +78,9 @@ def kw(request, **extra):
 
 
 def html(text, status=200):
-    return web.Response(text=text, content_type='text/html', status=status)
+    r = web.Response(text=text, content_type='text/html', status=status)
+    r.enable_compression()      # страницы CRM сжимаются (gzip) — быстрее на мобильном интернете
+    return r
 
 
 def back(to, msg=''):
@@ -444,7 +446,7 @@ async def kp_staff_3d(request):
     S = render3d.from_query(request.query)
     if not S.get('staff'):
         raise web.HTTPBadRequest(text='Нет параметров модели — откройте из КП')
-    return html(ui_kp.staff_3d_page(S))
+    return html(ui_kp.staff_3d_page(S, embed=request.query.get('embed') == '1'))
 
 
 async def kp_staff_bin(request):
@@ -899,7 +901,19 @@ async def static(request):
     path = ROOT / 'static' / name
     if '/' in name or not path.is_file():
         raise web.HTTPNotFound()
+    if path.suffix in ('.js', '.css', '.svg') and 'gzip' in request.headers.get('Accept-Encoding', ''):
+        body = _GZ.get(name)
+        mt = path.stat().st_mtime
+        if not body or body[0] != mt:     # сжимаем один раз, держим в памяти (three.js 690 КБ → ~175 КБ)
+            import gzip
+            body = _GZ[name] = (mt, gzip.compress(path.read_bytes(), 6))
+        ct = {'.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml'}[path.suffix]
+        return web.Response(body=body[1], headers={'Content-Type': ct + '; charset=utf-8', 'Content-Encoding': 'gzip',
+                                                   'Vary': 'Accept-Encoding', 'Cache-Control': 'public, max-age=604800'})
     return web.FileResponse(path, headers={'Cache-Control': 'public, max-age=86400'})
+
+
+_GZ = {}
 
 
 def make_app():
