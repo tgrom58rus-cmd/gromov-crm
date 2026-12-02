@@ -214,7 +214,7 @@ document.addEventListener('click', function (e) {
   if (was) { sel = null; } else {
     row.classList.add('sel'); sel = new Set(row.dataset.hl.split(','));
     // показать нужную группу, если спрятана
-    const need = {rafter: 'roof', batten: 'roof', 'beam-floor': 'floor', 'board-floor': 'floor', 'beam-vfloor': 'floor', 'board-vfloor': 'floor', 'beam-ceiling': 'ceiling', 'board-ceiling': 'ceiling'};
+    const need = {rafter: 'roof', batten: 'roof', plate: 'roof', post: 'roof', brace: 'roof', 'beam-floor': 'floor', 'board-floor': 'floor', 'beam-vfloor': 'floor', 'board-vfloor': 'floor', 'beam-ceiling': 'ceiling', 'board-ceiling': 'ceiling'};
     sel.forEach(function (t) { if (need[t] && hidden[need[t]]) setGroup(need[t], true); });
     if (['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor', 'beam-ceiling', 'board-ceiling'].some(function (t) { return sel.has(t); }) && curView !== 'top') view('top', true);
     if (['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor'].some(function (t) { return sel.has(t); })) { if (groups.ceiling && groups.ceiling.visible) setGroup('ceiling', false); if (groups.roof && groups.roof.visible) setGroup('roof', false); }
@@ -236,7 +236,8 @@ document.addEventListener('click', function (e) {
 
 // ------------------------------------------------------------ свои значения (только модель и количество)
 const OWN = {rs: [.2, 1.5, 2], rn: [2, 80, 0], rsec: 's', bs: [.05, 1, 2], bn: [2, 120, 0], bsec: 's',
-             js: [.2, 1.5, 2], jn: [2, 80, 0], jsec: 's', ft: [15, 80, 0], ct: [10, 60, 0]};
+             js: [.2, 1.5, 2], jn: [2, 80, 0], jsec: 's', ft: [15, 80, 0], ct: [10, 60, 0],
+             ps: [.3, 3, 2], psec: 's', tsec: 's', dsec: 's'};
 function ownVal(k, raw) {
   raw = String(raw || '').trim().toLowerCase();
   if (!raw) return '';
@@ -257,6 +258,7 @@ function ownFill() {
     el.classList.toggle('set', !!v); el.classList.remove('bad');
   });
   const d = $('#own'); if (d && [...p.keys()].some(function (k) { return k in OWN; })) d.open = true;
+  const fr = $('#own-frame'); if (fr) fr.hidden = p.get('rt') !== 's';   // каркас — только у односкатной
 }
 let ownT = null;
 function ownApply() {

@@ -189,7 +189,7 @@ body.spec-open #spec{{display:block}}
 #own .og{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;margin:8px 0}} #own .og b{{grid-column:1/-1;font-size:12px;color:#5f7a52;text-transform:uppercase}}
 #own label{{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;font-size:11.5px;color:#7a6c57;min-width:0}}
 #own input{{font:inherit;font-size:13px;width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #d6c6a6;border-radius:6px;background:#fff;min-width:0}}
-#own input.bad{{border-color:#c0583c;background:#fff1ec}} #own input.set{{border-color:#5f7a52;background:#f0f6ea}}
+#own .og[hidden]{{display:none}} #own input.bad{{border-color:#c0583c;background:#fff1ec}} #own input.set{{border-color:#5f7a52;background:#f0f6ea}}
 body.embed .bar{{padding:6px 10px;gap:4px 10px}} body.embed .bar b,body.embed .bar span:last-child{{display:none}} body.embed .tools{{padding:6px 8px;gap:4px}} body.embed .c{{font-size:12px;padding:5px 9px}}
 body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed .hint{{display:none}}
 @media (max-width:859px){{body.embed #spec{{position:absolute;right:0;top:0;bottom:0;width:min(330px,85%);max-height:none;box-shadow:-6px 0 18px rgba(0,0,0,.12);z-index:3}} body.embed .main{{flex-direction:row}}}}
@@ -215,8 +215,13 @@ body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed
 <label>Сечение балок, мм<input data-o="jsec" placeholder="100x150"></label>
 <label>Доска пола, мм<input data-o="ft" inputmode="numeric" placeholder="40"></label>
 <label>Доска потолка, мм<input data-o="ct" inputmode="numeric" placeholder="25"></label></div>
+<div class="og" id="own-frame"><b>Каркас односкатной (высокая сторона)</b>
+<label>Шаг стоек, м<input data-o="ps" inputmode="decimal" placeholder="1"></label>
+<label>Сечение стоек, мм<input data-o="psec" placeholder="100x150"></label>
+<label>Обвязка (брус), мм<input data-o="tsec" placeholder="150x150"></label>
+<label>Раскосы, мм<input data-o="dsec" placeholder="50x150"></label></div>
 <button type="button" class="c" id="own-reset">Сбросить свои</button></details><div id="spec-body"></div></aside></div>
-<script type="module" src="/static/staff3d.js?v=9"></script></body></html>'''
+<script type="module" src="/static/staff3d.js?v=10"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

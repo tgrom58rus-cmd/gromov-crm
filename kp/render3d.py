@@ -72,9 +72,10 @@ def from_query(q):
 
 
 # свои значения 3D-конструктора (только CRM, на суммы КП не влияют): шаг (м), количество (шт), сечение (мм), толщина (мм)
-OWN_KEYS = ('rs', 'rn', 'rsec', 'bs', 'bn', 'bsec', 'js', 'jn', 'jsec', 'ft', 'ct')
-OWN_DEF = {'rs': .6, 'rsec': (50, 150), 'bs': .35, 'bsec': (25, 100), 'js': .6, 'jsec': (100, 150), 'ft': 40, 'ct': 25}
-OWN_LIM = {'rs': (.2, 1.5), 'bs': (.05, 1), 'js': (.2, 1.5), 'rn': (2, 80), 'bn': (2, 120), 'jn': (2, 80), 'ft': (15, 80), 'ct': (10, 60)}
+OWN_KEYS = ('rs', 'rn', 'rsec', 'bs', 'bn', 'bsec', 'js', 'jn', 'jsec', 'ft', 'ct', 'ps', 'psec', 'tsec', 'dsec')
+OWN_DEF = {'rs': .6, 'rsec': (50, 150), 'bs': .35, 'bsec': (25, 100), 'js': .6, 'jsec': (100, 150), 'ft': 40, 'ct': 25,
+           'ps': 1.0, 'psec': (100, 150), 'tsec': (150, 150), 'dsec': (50, 150)}
+OWN_LIM = {'ps': (.3, 3), 'rs': (.2, 1.5), 'bs': (.05, 1), 'js': (.2, 1.5), 'rn': (2, 80), 'bn': (2, 120), 'jn': (2, 80), 'ft': (15, 80), 'ct': (10, 60)}
 
 
 def _sec(v):
@@ -119,6 +120,11 @@ def own_query(o):
 
 def own(S, k):
     return (S.get('own') or {}).get(k, OWN_DEF.get(k))
+
+
+def shed_frame(S):
+    """Односкатная (только CRM): крыша лежит на обвязке — на сколько поднять стропила (высота бруса обвязки), м."""
+    return own(S, 'tsec')[1] / 1000 if S.get('staff') and S.get('rt') == 's' and 'r' in S.get('sp', '') else 0
 
 
 def from_result(r):
@@ -232,7 +238,7 @@ def build_logs(S):
         for i in range(npart):
             x1 = A / 2 + end_len(i + 1, 1, 0)
             add(x1, .96, 'x', x1 / 2, yL(i), zp, 'part', i)
-    if S['R'] > 0:
+    if S['R'] > 0 and not (S.get('staff') and S.get('rt') == 's'):   # односкатная: вместо рубленых фронтонов — каркас (в 3D)
         m = max(1, round(S['R'] / p))
         for x in (-A / 2, A / 2):
             for k in range(1, m + 1):
@@ -287,7 +293,8 @@ def build_logs(S):
 
 
 # ------------------------------------------------------------------ только CRM «для нас»: проёмы, крыша, пол, потолок
-BOARD_KINDS = ('board', 'beam', 'rafter', 'batten')
+BOARD_KINDS = ('board', 'beam', 'rafter', 'batten', 'plate', 'post', 'brace')
+FRAME_KINDS = ('plate', 'post', 'brace')   # каркас высокой стороны односкатной крыши
 RC_OWN = ('roof_rate', 'roof_area', 'roof_sum', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling', 'lumber_m3',
           'lumber_price', 'lumber_sum')
 WIN_CODES = ('lf', 'lb', 'sf', 'sb')       # окно: длинная/короткая стена, лицевая (видна на картинке) / задняя
@@ -424,7 +431,7 @@ def _boards(S, info, view):
 
     def box(c, u, v, w, hu, hv, hw, kind):
         M.append(_obox((c[0], c[1] + lift, c[2]), u, v, w, hu, hv, hw, kind, .92 + rnd.random() * .14))
-        G.append('roof' if kind in ('rafter', 'batten') else grp[0])
+        G.append('roof' if kind in ('rafter', 'batten') + FRAME_KINDS else grp[0])
         info.setdefault('blens', []).append(2 * hu)
         info.setdefault('bvols', []).append(8 * hu * hv * hw)
 
@@ -501,8 +508,32 @@ def _boards(S, info, view):
             k = hr / Wr
             dn = _normalize(np.array([0, -hr, Wr])); nr = _normalize(np.array([0, Wr, hr]))
             Ltot = (Wr + 2 * over) * math.hypot(1, k)
-            start = np.array([0, top + hr + over * k, z0 - over])
+            th = shed_frame(S)                           # стропила лежат на обвязке
+            start = np.array([0, top + th + hr + over * k, z0 - over])
             slopes = [(start, dn, nr)]
+            # каркас высокой стороны (как делаем): обвязка на обеих стенах, стойки с раскосами, верхний брус под стропилами
+            tw = own(S, 'tsec')[0] / 1000
+            pa, pb = [v / 1000 for v in own(S, 'psec')]
+            dt, dw_ = [v / 1000 for v in own(S, 'dsec')]
+            span = Lr + .2
+            for zz in (z0, z1):
+                box((xc, top + th / 2, zz), X, Y, Z, span / 2, th / 2, tw / 2, 'plate')
+            base, hp = top + th, hr - th                 # стойки — от нижней обвязки до верхней
+            if hr > th * 1.2:
+                box((xc, top + th + hr - th / 2, z0), X, Y, Z, span / 2, th / 2, tw / 2, 'plate')
+            if hp > .12:
+                npo = math.ceil(Lr / own(S, 'ps') - 1e-9) + 1
+                xs = [x0 + i * Lr / (npo - 1) for i in range(npo)]
+                for x in xs:
+                    box((x, base + hp / 2, z0), Y, X, Z, hp / 2, pa / 2, pb / 2, 'post')
+                for i in range(npo - 1):                  # раскосы ёлочкой, в каждом пролёте
+                    xa_, xb_ = xs[i] + pa / 2, xs[i + 1] - pa / 2
+                    if xb_ - xa_ < .2:
+                        continue
+                    ya_, yb_ = (base, base + hp) if i % 2 == 0 else (base + hp, base)
+                    u = _normalize(np.array([xb_ - xa_, yb_ - ya_, 0])); v = np.array([-u[1], u[0], 0])
+                    ln = math.hypot(xb_ - xa_, hp)
+                    box(((xa_ + xb_) / 2, base + hp / 2, z0), u, v, Z, ln / 2 - dw_ * .3, dw_ / 2, dt / 2, 'brace')
         else:
             hs = Wr / 2
             Ltot = math.hypot(hs + over, (hs + over) * hr / hs)
@@ -518,7 +549,7 @@ def _boards(S, info, view):
                 t = .06 + j * (Ltot - .12) / max(1, rows - 1)
                 c = st + dn * t + nr * (rh_ + bt / 2) + np.array([xc, 0, 0])
                 box(c, X, nr, dn, Lr / 2 + over, bt / 2, bw / 2, 'batten')
-        info['roof_top'] = top + hr + (over * hr / Wr if S.get('rt') == 's' else 0) + .2
+        info['roof_top'] = top + hr + (over * hr / Wr + shed_frame(S) if S.get('rt') == 's' else 0) + .2
     return M
 
 
@@ -754,7 +785,8 @@ def _render(S, width=1200, height=800, labels=True, title=True, view='out'):
     HY, HX = np.nonzero(hit)
     tints_a = np.array(tints, np.float32); seeds_a = np.array(seeds, np.float32)
     side = np.array([232, 176, 102], np.float32)
-    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166)}
+    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166),
+            'plate': (205, 165, 112), 'post': (214, 176, 122), 'brace': (226, 192, 140)}
     found_a = np.array([m[7] in KCOL for m in meshes])
     mcol = np.array([KCOL.get(m[7], (0, 0, 0)) for m in meshes], np.float32)
     for c0 in range(0, len(HY), 300_000):          # освещение кусками — меньше памяти
@@ -821,7 +853,7 @@ def _render(S, width=1200, height=800, labels=True, title=True, view='out'):
                 pill('потолок', pt((-A / 4, r_ + (n_ - 1) * p_ + r_ + lf_ + .05, 0)))
             if 'f' in sp:
                 pill('пол', pt((A / 4, (r_ + p_ if not info.get('two') else r_ + info['n1'] * p_) + lf_, 0)))
-        elif S['R'] > 0:
+        elif S['R'] > 0 and not (S.get('staff') and S.get('rt') == 's'):
             pill('фронтон ' + m_(S['R']) + ' м', pt((-A / 2 - e - .2, top + S['R'] * .45, 0)))
         lng = S.get('side') == 'long'
         for f_, c_, w_, y0_, y1_, k_ in (info.get('ops') or ()):
@@ -1055,6 +1087,12 @@ def staff_mesh(S):
                 return 'rafter', f"Стропило {sec('rsec')} · {m_(L_)} м"
             if kind == 'batten':
                 return 'batten', f"Обрешётка {sec('bsec')} · {m_(L_)} м"
+            if kind == 'plate':
+                return 'plate', f"Обвязка (брус) {sec('tsec')} · {m_(L_)} м"
+            if kind == 'post':
+                return 'post', f"Стойка каркаса {sec('psec')} · {m_(L_)} м"
+            if kind == 'brace':
+                return 'brace', f"Раскос {sec('dsec')} · {m_(L_)} м"
             if kind == 'beam':
                 return 'beam-' + g, f"Балка {where} {sec('jsec')} · {m_(L_)} м"
             return 'board-' + g, f"Доска {where} {own(S, 'ct') if g == 'ceiling' else own(S, 'ft')} мм · {m_(L_)} м"
@@ -1062,7 +1100,8 @@ def staff_mesh(S):
             return 'ver', f'Столб веранды · {m_(L_)} м'
         return kind, f'{LOGN.get(kind, "Бревно")} · {m_(L_)} м'
 
-    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166)}
+    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166),
+            'plate': (205, 165, 112), 'post': (214, 176, 122), 'brace': (226, 192, 140)}
     acc = {g: ([], [], [], [], 0) for g in MESH_GROUPS}
     elems, stats = {}, {}
     for mi, ((P, N, U, CAP, tris, tint, seed, kind), g) in enumerate(zip(meshes, groups)):
@@ -1122,7 +1161,7 @@ def _dims(S, info, lift):
     if 'r' in S.get('sp', ''):
         x0, x1, z0, z1, hr = roof_box(S, A, B)
         if S.get('rt') == 's':
-            d.append({'t': f"односкатная · подъём {_num(hr)} м · свес {_num(S['ro'])} м", 'p': [-A / 2 - .4, top + hr + .35, z0], 'g': 'roof'})
+            d.append({'t': f"односкатная · подъём {_num(hr)} м · свес {_num(S['ro'])} м", 'p': [-A / 2 - .4, top + hr + shed_frame(S) + .35, z0], 'g': 'roof'})
         else:
             d.append({'t': f"конёк {_num(hr)} м · свес {_num(S['ro'])} м", 'p': [-A / 2 - .4, top + hr + .35, (z0 + z1) / 2], 'g': 'roof'})
     for f, c, w, y0, y1, k in info.get('ops') or ():
@@ -1198,6 +1237,13 @@ def _spec(S, info, stats):
     if 'r' in sp:
         rows += [{'t': 'Стропила ' + '×'.join(map(str, own(S, 'rsec'))), 'v': cnt('rafter'), 'hl': ['rafter']},
                  {'t': 'Обрешётка ' + '×'.join(map(str, own(S, 'bsec'))), 'v': cnt('batten', 'рядов'), 'hl': ['batten']}]
+        if stats.get('plate'):
+            fs = lambda k: '×'.join(map(str, own(S, k)))
+            rows += [x for x in ({'t': 'Каркас: обвязка ' + fs('tsec'), 'v': cnt('plate'), 'hl': ['plate']},
+                                 {'t': 'Каркас: стойки ' + fs('psec'), 'v': cnt('post'), 'hl': ['post']},
+                                 {'t': 'Каркас: раскосы ' + fs('dsec'), 'v': cnt('brace'), 'hl': ['brace']}) if stats.get(x['hl'][0])]
+            if S['R'] > 0:
+                rows.append({'t': 'Рубленые фронтоны', 'v': 'в 3D не рисуем — вместо них каркас; в КП по таблице'})
     if R['cover']:
         rows.insert(0, {'t': 'Над чем', 'v': R['cover'] + f" · {_num(R['roof_L'])} × {_num(R['roof_W'])} м"})
     sec.append({'h': 'Крыша · ' + R['type_name'], 'rows': rows, 'g': 'roof'})
@@ -1211,10 +1257,10 @@ def _spec(S, info, stats):
                      {'t': f"Веранда: доска {own(S, 'ft')} мм", 'v': cnt('board-vfloor'), 'hl': ['board-vfloor']}]
         sec.append({'h': h, 'rows': [x for x in rows if x['v']], 'g': g})
     rows = [{'t': {'крыша': 'Крыша', 'пол': 'Пол', 'потолок': 'Потолок'}[x['name']], 'v': f"{_num(x['m3'])} м³" + (' (своё)' if x['own'] else ''),
-             'hl': {'roof': ['rafter', 'batten'], 'floor': ['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor'], 'ceiling': ['beam-ceiling', 'board-ceiling']}[x['key']]}
+             'hl': {'roof': ['rafter', 'batten', 'plate', 'post', 'brace'], 'floor': ['beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor'], 'ceiling': ['beam-ceiling', 'board-ceiling']}[x['key']]}
             for x in R['groups'] if x['on']]
     vol = lambda *tags: sum(stats.get(t, [0, 0, 0, 0.0])[3] for t in tags)
-    mv = [(n_, vol(*t_)) for n_, t_ in (('крыша', ('rafter', 'batten')), ('пол', ('beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor')),
+    mv = [(n_, vol(*t_)) for n_, t_ in (('крыша', ('rafter', 'batten', 'plate', 'post', 'brace')), ('пол', ('beam-floor', 'board-floor', 'beam-vfloor', 'board-vfloor')),
                                          ('потолок', ('beam-ceiling', 'board-ceiling'))) if vol(*t_)]
     if mv:
         rows.append({'t': 'По деталям модели', 'v': ' · '.join(f'{n_} {_num(v_)}' for n_, v_ in mv) + f' = {_num(sum(v_ for _, v_ in mv))} м³ (для сверки, в сумму не входит)'})
