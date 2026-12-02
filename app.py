@@ -126,6 +126,11 @@ async def logout(request):
 async def board(request):
     args = dict(request.query)
     owner = args.get('owner') or None
+    found = db.find_by_avito_any(args.get('q', ''))
+    if len(found) == 1:                       # вставили ссылку на чат Авито — сразу карточка клиента
+        raise web.HTTPSeeOther(f'/c/{found[0]["id"]}')
+    args['avito_q'] = '1' if db.avito_token(args.get('q', '')) else ''
+    args['avito_n'] = len(found)
     cols = db.board(args.get('q', ''), owner, args.get('source') or None)
     summary = db.board_summary(int(owner) if owner and owner.isdigit() else None)
     return html(ui.board_page(cols, db.users(), args, user=request['user'], summary=summary, **kw(request)))
@@ -255,7 +260,7 @@ def _avito_link(v):
 
 
 async def avito_get(request):
-    return html(ui.avito_page(db.users(), request['user'], **kw(request)))
+    return html(ui.avito_page(db.users(), request['user'], link=request.query.get('link', '')[:400], **kw(request)))
 
 
 async def avito_parse(request):

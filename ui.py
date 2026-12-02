@@ -4,6 +4,7 @@
 обратную косую черту и те же кавычки, что снаружи.
 """
 import json
+import urllib.parse
 from datetime import datetime, timedelta
 from html import escape as e
 
@@ -76,7 +77,7 @@ def page(title, body, user=None, active='', csrf='', overdue=0, flash='', tgwarn
             links += f'<a href="{href}"{on}><span class="ic">{ic}</span><span>{label}</span>{badge}</a>'
         nav = (f'<header class="top"><a class="brand" href="/">{LOGO}<span>Громов Лес <i>CRM</i></span></a>'
                f'<nav class="nav">{links}</nav>'
-               '<form class="gsearch desk" method="get" action="/"><input type="search" name="q" placeholder="Поиск: имя, телефон, город…" autocomplete="off"></form>'
+               '<form class="gsearch desk" method="get" action="/"><input type="search" name="q" placeholder="Поиск: имя, телефон, ссылка Авито…" autocomplete="off"></form>'
                f'<form method="post" action="/logout" class="who">{hidden(csrf)}'
                f'<span class="avatar" title="{e(user["name"])}">{e(initials(user["name"]))}</span><span class="who-n desk">{e(user["name"])}</span>'
                '<button class="link">Выйти</button></form></header>')
@@ -153,10 +154,15 @@ def board_page(cols, users, args, user=None, summary=None, **kw):
                 f'<div class="k"><span>В работе</span><b>{s["open"]}</b><i>{db.rub(s["open_sum"]) if s["open_sum"] else ""}</i></div></div>')
     mine_on = owner == me_id and me_id
     reset = '<a class="link-reset" href="/">Сбросить</a>' if (q or owner or source) else ''
+    av_note = ''
+    if args.get('avito_q'):
+        av_note = (f'<div class="flash">По этой ссылке Авито найдено клиентов: {args.get("avito_n")} — выберите нужного ниже.</div>' if args.get('avito_n')
+                   else '<div class="flash">Клиента с этим чатом Авито в CRM нет. '
+                        f'<a class="btn avito" href="/clients/avito?link={urllib.parse.quote(q)}">+ Добавить клиента с Авито</a></div>')
     body = f'''<div class="toolbar"><h1>Воронка продаж</h1>
 <a class="btn avito" href="/clients/avito">+ Клиент с Авито</a><a class="btn primary" href="/clients/new">+ Новый клиент</a></div>
-{kpis}
-<form class="filters" method="get"><input type="search" name="q" value="{e(q)}" placeholder="Имя, телефон, город, объект…">
+{kpis}{av_note}
+<form class="filters" method="get"><input type="search" name="q" value="{e(q)}" placeholder="Имя, телефон, город, ссылка на чат Авито…">
 <a class="chip{" on" if mine_on else ""}" href="{"/" if mine_on else "/?owner=" + me_id}">Мои клиенты</a>
 <select name="owner" onchange="this.form.submit()"><option value="">Все ответственные</option><option value="none"{" selected" if owner == "none" else ""}>Без ответственного</option>{opts_owner}</select>
 <select name="source" onchange="this.form.submit()"><option value="">Все источники</option>{opts_src}</select>{reset}</form>
@@ -441,7 +447,7 @@ def new_client_page(users, me, csrf, error='', **kw):
     return page('Новый клиент', body, active='new', csrf=csrf, user=me, **kw)
 
 
-def avito_page(users, me, csrf, **kw):
+def avito_page(users, me, csrf, link='', **kw):
     owner_opts = ''.join(f'<option value="{u["id"]}"{" selected" if u["id"] == me["id"] else ""}>{e(u["name"])}</option>' for u in users)
     times = quick_times()
     soon = (datetime.now(db.MSK) + timedelta(minutes=15)).strftime('%Y-%m-%dT%H:%M')
@@ -458,7 +464,7 @@ def avito_page(users, me, csrf, **kw):
 <label class="full">Объект<input name="object" id="av-object" maxlength="200" placeholder="Баня 6×4…"></label>
 <label>Город<input name="city" id="av-city" maxlength="80"></label>
 <label>Ответственный<select name="owner_id">{owner_opts}</select></label>
-<label class="full">Ссылка на чат или объявление Авито<input name="avito_link" id="av-link" maxlength="400" placeholder="https://www.avito.ru/… (скопируйте из адресной строки)"></label>
+<label class="full">Ссылка на чат или объявление Авито<input name="avito_link" id="av-link" maxlength="400" value="{e(link)}" placeholder="https://www.avito.ru/… (скопируйте из адресной строки)"></label>
 <label class="full">Комментарий<textarea name="comment" rows="2" maxlength="2000" placeholder="Что важно клиенту…"></textarea></label>
 <label class="full check-row"><input type="checkbox" name="task" checked> Напомнить в Telegram ответить клиенту</label>
 <div class="full"><div class="chips">{btns}</div><input type="datetime-local" name="due" value="{soon}" class="av-due"></div>

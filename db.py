@@ -59,6 +59,7 @@ def conn():
     c.row_factory = sqlite3.Row
     c.execute('PRAGMA journal_mode=WAL')
     c.execute('PRAGMA foreign_keys=ON')
+    c.create_function('ulower', 1, lambda v: v.lower().replace('ё', 'е') if isinstance(v, str) else v, deterministic=True)  # lower() SQLite не знает русских букв
     return c
 
 
@@ -389,16 +390,44 @@ def events(cid):
                          (cid,)).fetchall()
 
 
+def avito_token(q):
+    """Из вставленной ссылки Авито — то, по чему узнать клиента: id чата (u2i-…) или номер объявления."""
+    q = (q or '').strip()
+    m = re.search(r'messenger/channel/([\w~-]{6,})', q) or re.fullmatch(r'((?:u2i|u2u|i2u)-[\w~-]{6,})', q)
+    if m:
+        return m.group(1)
+    if 'avito.ru' in q.lower():
+        m = re.search(r'_(\d{7,})(?:[/?#]|$)', q) or re.search(r'[/=](\d{7,})(?:[/?#&]|$)', q)
+        if m:
+            return m.group(1)
+    return ''
+
+
+def find_by_avito_any(q):
+    """Все клиенты (в том числе закрытые), у которых ссылка Авито или комментарий содержит этот чат / объявление."""
+    tok = avito_token(q)
+    if not tok:
+        return []
+    like = '%' + tok + '%'
+    with conn() as c:
+        return c.execute("SELECT * FROM clients WHERE avito_link LIKE ? OR comment LIKE ? ORDER BY stage IN ('won','lost'), updated DESC",
+                         (like, like)).fetchall()
+
+
 def board(q='', owner=None, source=None, closed_days=30):
     sql = ('SELECT cl.*, u.name AS owner_name, '
            '(SELECT MIN(due) FROM tasks t WHERE t.client_id=cl.id AND t.done IS NULL) AS next_due, '
            '(SELECT title FROM tasks t WHERE t.client_id=cl.id AND t.done IS NULL ORDER BY due LIMIT 1) AS next_title '
            'FROM clients cl LEFT JOIN users u ON u.id=cl.owner_id WHERE 1=1')
     args = []
-    if q:
-        like = '%' + q.strip().lower() + '%'
+    tok = avito_token(q)
+    if tok:
+        sql += ' AND (cl.avito_link LIKE ? OR cl.comment LIKE ?)'
+        args += ['%' + tok + '%'] * 2
+    elif q:
+        like = '%' + q.strip().lower().replace('ё', 'е') + '%'
         digits = norm_phone(q) if re.sub(r'\D', '', q) else ''
-        sql += ' AND (lower(cl.name) LIKE ? OR lower(cl.city) LIKE ? OR lower(cl.object) LIKE ? OR lower(cl.comment) LIKE ?' + (' OR cl.phone_norm LIKE ?' if digits else '') + ')'
+        sql += ' AND (ulower(cl.name) LIKE ? OR ulower(cl.city) LIKE ? OR ulower(cl.object) LIKE ? OR ulower(cl.comment) LIKE ?' + (' OR cl.phone_norm LIKE ?' if digits else '') + ')'
         args += [like] * 4 + (['%' + re.sub(r'\D', '', q)[-10:] + '%'] if digits else [])
     if owner == 'none':
         sql += ' AND cl.owner_id IS NULL'
