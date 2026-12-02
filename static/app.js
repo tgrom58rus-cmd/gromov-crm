@@ -446,21 +446,49 @@ document.addEventListener('change', function (e) {
     }, 700);
   }
   // 3D «для нас»: встроенная вращаемая модель; новые параметры — сообщением, без перезагрузки (камера остаётся)
-  var stQ = '', stTimer = null;
+  // пока модель внутри ещё грузится, изменения не теряются: как только она готова — получит последние параметры
+  var stQ = '', stTimer = null, stReady = false;
+  function stSend() {
+    var fr = document.getElementById('kp-st-frame');
+    if (fr && stReady && fr.contentWindow && stQ) fr.contentWindow.postMessage({type: 'staff3d-q', q: stQ}, location.origin);
+  }
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || !e.data || e.data.type !== 'staff3d-ready') return;
+    stReady = true; var w = document.getElementById('kp-st-wait'); if (w) w.hidden = true;
+    if (e.data.q !== stQ) stSend();
+  });
   function staff(d) {
     var fr = document.getElementById('kp-st-frame');
     if (!d.staff_q || !fr || d.staff_q === stQ) return;
     stQ = d.staff_q; clearTimeout(stTimer);
     var op = document.getElementById('kp-st-open'); if (op) { op.href = '/kp/3d?' + d.staff_q; op.hidden = false; }
-    stTimer = setTimeout(function () {
-      if (!fr.getAttribute('src')) {
-        fr.src = '/kp/3d?embed=1&' + stQ;
-        fr.onload = function () { var w = document.getElementById('kp-st-wait'); if (w) w.hidden = true; };
-      } else if (fr.contentWindow) {
-        fr.contentWindow.postMessage({type: 'staff3d-q', q: stQ}, location.origin);
-      }
-    }, 500);
+    if (!fr.getAttribute('src')) { fr.src = '/kp/3d?embed=1&' + stQ; return; }
+    stTimer = setTimeout(stSend, 200);
   }
+  // каждое окно — на своей стене: выбрали занятую стену — окна меняются местами; добавили окно — ему свободная стена
+  var WALLS = ['lf', 'lb', 'sf', 'sb'];
+  function winSel(i) { return form.querySelector('[name="win' + i + '"]'); }
+  for (var wi0 = 1; wi0 <= 4; wi0++) { var ws0 = winSel(wi0); if (ws0) ws0.dataset.prev = ws0.value; }
+  function winFix(changed) {
+    var n = Math.min(+val('win_n') || 0, 4), used = {};
+    if (changed) {
+      var me = winSel(changed);
+      for (var i = 1; i <= n; i++) {
+        var o = winSel(i);
+        if (i !== changed && o && o.value === me.value) { o.value = me.dataset.prev || o.value; o.dataset.prev = o.value; }
+      }
+      me.dataset.prev = me.value;
+    }
+    for (var j = 1; j <= n; j++) {
+      var s = winSel(j); if (!s) continue;
+      if (used[s.value]) { s.value = WALLS.filter(function (w) { return !used[w]; })[0] || s.value; s.dataset.prev = s.value; }
+      used[s.value] = 1;
+    }
+  }
+  form.addEventListener('change', function (e) {
+    var m = /^win([1-4])$/.exec(e.target.name || '');
+    if (m) winFix(+m[1]); else if (e.target.name === 'win_n') winFix(0);
+  });
   function vis() {
     var wn = +val('win_n') || 0; for (var wi = 1; wi <= 4; wi++) show('.if-w' + wi, wi <= wn);
     show('.if-door', !!val('door'));

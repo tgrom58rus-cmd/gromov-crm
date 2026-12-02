@@ -929,6 +929,24 @@ def staff_png(S, view='out', width=1200, height=800):
 MESH_GROUPS = ('srub', 'found', 'roof', 'ceiling', 'floor')
 
 
+def staff_bits(S):
+    """Короткая подпись модели «для нас»: размер, этажи, крыша, веранда, дверь, окна."""
+    m = lambda v: ('%g' % round(float(v), 2)).replace('.', ',')
+    bits = [f"{'Дом' if S['type'] == 'дом' else 'Баня'} {m(max(S['L'], S['W']))} × {m(min(S['L'], S['W']))} м",
+            '2 этажа' if int(S['floors']) == 2 else '1 этаж']
+    if 'r' in S.get('sp', ''):
+        bits.append(('односкатная' if S.get('rt') == 's' else 'двускатная') + (' с верандой' if S.get('rv') else ''))
+    if S['ext'] == 'veranda':
+        bits.append(f"веранда {m(S['vl'])} м" + (' с полом' if S.get('vf') else ''))
+    if S.get('door'):
+        bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м · {'длинная' if S['door'] == 'l' else 'короткая'} стена")
+    else:
+        bits.append('без двери')
+    n = len(S.get('wins') or ())
+    bits.append(f"окна {n} шт · {m(S['ww'])} × {m(S['wh'])} м" if n else 'без окон')
+    return bits
+
+
 def staff_mesh(S):
     """Геометрия модели «для нас» для вращаемой 3D в CRM (three.js): те же брёвна, проёмы и доски, что на картинке.
     Двоичный формат: [uint32 длина заголовка][JSON][выравнивание], дальше по группам: позиции int16 (мм),
@@ -1002,7 +1020,8 @@ def staff_mesh(S):
         acc[g] = (Ps, Ns, Cs, Ts, off + len(P))
     head = {'groups': [], 'A': info['A'], 'B': info['B'], 'top': info['top'] + lift, 'lift': lift,
             'extX': info['extX'], 'extZ': info['extZ'], 'roof_top': binfo.get('roof_top', info['top']) + lift,
-            'tags': tags, 'labels': labels, 'dims': _dims(S, info, lift), 'spec': _spec(S, info, stats)}
+            'tags': tags, 'labels': labels, 'dims': _dims(S, info, lift), 'spec': _spec(S, info, stats),
+            'bits': ' · '.join(staff_bits(S))}
     bufs = []
     for g in MESH_GROUPS:
         Ps, Ns, Cs, Ts, off = acc[g]

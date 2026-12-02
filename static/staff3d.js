@@ -35,19 +35,24 @@ let head = null, groups = {}, dims = [], sel = null, hoverEl = null, firstLoad =
 const hidden = {}; let seeThrough = false, showDims = true;
 
 // ------------------------------------------------------------ загрузка геометрии
+let seq = 0, ctrl = null;
 function load(query, keepCam) {
-  q = query;
-  msg.textContent = 'Загружаем модель…'; msg.hidden = false;
-  fetch('/kp/staff3d.bin?' + q, {credentials: 'same-origin'})
+  // показываем только последний вариант: прошлый запрос отменяем, опоздавший ответ не рисуем
+  q = query; const my = ++seq;
+  if (ctrl) ctrl.abort();
+  ctrl = new AbortController();
+  msg.textContent = head ? 'Обновляем…' : 'Загружаем модель…'; msg.hidden = false; msg.classList.toggle('soft', !!head);
+  fetch('/kp/staff3d.bin?' + q, {credentials: 'same-origin', signal: ctrl.signal})
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-    .then(function (buf) { build(buf, keepCam); })
-    .catch(function () { msg.textContent = 'Не получилось загрузить модель — обновите страницу'; msg.hidden = false; });
+    .then(function (buf) { if (my === seq) build(buf, keepCam); })
+    .catch(function (err) { if (my !== seq || (err && err.name === 'AbortError')) return; msg.textContent = 'Не получилось загрузить модель — обновите страницу'; msg.hidden = false; });
 }
 
 function build(buf, keepCam) {
   const hl = new DataView(buf).getUint32(0, true);
   const prev = head;
   head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+  const bitsEl = $('#bits'); if (bitsEl && head.bits) bitsEl.textContent = head.bits;
   Object.values(groups).forEach(function (m) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
   groups = {};
   let o = 4 + hl; const pad = function (x) { return (x + 3) & ~3; };
@@ -91,7 +96,8 @@ function view(kind, auto) {
   const span = Math.max(head.A + head.extX, head.B + head.extZ, head.roof_top);
   const dir = new THREE.Vector3().fromArray(VIEWS[kind] || VIEWS.out).normalize();
   if (!auto && groups.roof) setGroup('roof', kind !== 'top');
-  cam.position.copy(c).addScaledVector(dir, span * (embed ? 2.25 : 2.05)); ctl.target.copy(c); ctl.update();
+  const fitW = cam.aspect < 1.35 ? 1.35 / Math.max(cam.aspect, .4) : 1;   // узкое окно — отодвигаемся, чтобы сруб влез по ширине
+  cam.position.copy(c).addScaledVector(dir, span * 2.05 * fitW); ctl.target.copy(c); ctl.update();
   document.querySelectorAll('[data-view]').forEach(function (b) { b.classList.toggle('on', b.dataset.view === kind); });
 }
 function setGroup(g, on) {
@@ -239,4 +245,10 @@ function size() {
 }
 new ResizeObserver(size).observe(box); size();
 renderer.setAnimationLoop(function () { ctl.update(); hoverTick(); renderer.render(scene, cam); dimsTick(); });
+if (embed && window.innerWidth >= 860) {    // встроенная во всю ширину — расчёт сразу открыт
+  document.body.classList.add('spec-open');
+  const sb = document.querySelector('[data-t="spec"]'); if (sb) sb.classList.add('on');
+}
+size();
 load(q, false);
+if (embed && window.parent !== window) window.parent.postMessage({type: 'staff3d-ready', q: q}, location.origin);

@@ -12,7 +12,7 @@ DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '
             'delivery_mode': 'pickup', 'city': '', 'distance': '',
             'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': '',
             'roof_type': 'gable', 'roof_ver': '1', 'ver_floor': ''}
-WIN_OPTS = (('lf', 'Длинная стена, лицевая'), ('lb', 'Длинная стена, задняя'), ('sf', 'Короткая стена, лицевая'), ('sb', 'Короткая стена, задняя'))
+WIN_OPTS = (('lf', 'Длинная, спереди'), ('lb', 'Длинная, сзади'), ('sf', 'Короткая, спереди'), ('sb', 'Короткая, сзади'))
 
 
 def _radio(name, value, options, cls='seg'):
@@ -80,12 +80,6 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 </div>
 
 <div class="sticky-col">
-<section class="panel kp-3d"><header class="ph"><h2>3D-модель</h2><a class="muted small" id="kp-open" href="#" target="_blank" rel="noopener">открыть ↗</a></header><div class="pb">
-<div class="kp-3d-img"><img id="kp-model" alt="3D-модель сруба" hidden><span id="kp-model-wait" class="muted">Модель появится после расчёта…</span></div>
-<label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен
-<div class="kp-link"><input id="kp-link" readonly value="" onclick="this.select()"><button type="button" class="btn" id="kp-copy" data-copy="">Копировать</button></div></label>
-</div></section>
-{staff_3d_html(p)}
 <section class="panel"><header class="ph"><h2>Позиции КП</h2></header><div class="pb">
 <div id="kp-error" class="err" hidden></div>
 <table class="items" id="items"><tbody></tbody></table>
@@ -117,7 +111,9 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <p class="muted small">«В КП» добавляет строку в позиции (клиент увидит только название и сумму); при изменении размеров или своих значений сумма обновится. Пустое поле — по расчёту. Веранда входит в крышу, если выбрано «Крыша с верандой» (тот же тип и уклон, одна общая крыша); выносы в крышу не входят.</p>
 </div></section>
 {f'<section class="panel"><header class="ph"><h2>Последние КП</h2></header><div class="pb"><ul class="plain">{rec}</ul></div></section>' if rec else ''}
-</div></div></form>
+</div></div>
+{staff_3d_html(p)}
+</form>
 <script id="kp-init" type="application/json">{init}</script>'''
     return page('КП', body, active='kp', csrf=csrf, user=me, **kw)
 
@@ -128,10 +124,9 @@ def staff_3d_html(p):
         cur = p.get(f'win{i}') or DEFAULTS[f'win{i}']
         opts = ''.join(f'<option value="{v}"{" selected" if v == cur else ""}>{t}</option>' for v, t in WIN_OPTS)
         return f'<div class="if-w{i}"><label>Окно {i}<select name="win{i}">{opts}</select></label></div>'
-    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⤢ На весь экран</a></header><div class="pb">
-<p class="muted small" style="margin-top:0">Клиент не видит. Крутите мышью или пальцем, наведите на деталь — её размер; «Расчёт» — стропила, обрешётка, доски, м³ и суммы.</p>
+    return f'''<section class="panel kp-staff3d" id="kp-staff3d"><header class="ph"><h2>3D для нас</h2><span class="muted small">клиент не видит · крутите мышью или пальцем · наведите на деталь — её размер</span><a class="btn sm" id="kp-st-open" href="#" target="_blank" rel="noopener" hidden>⤢ На весь экран</a></header><div class="pb st-wrap">
 <div class="kp-3d-frame"><iframe id="kp-st-frame" title="3D для нас" loading="lazy"></iframe><span id="kp-st-wait" class="muted">Появится после расчёта…</span></div>
-<p class="muted small">Крыша — стропила и обрешётка, пол и потолок — балки и доски: показываем то, что отмечено в «Пиломатериалах» ниже. Без кровли, металла и утепления. Дверь и окна — только проёмы.</p>
+<div class="st-side">
 <b class="small">Дверной проём</b>
 {_radio('door', p.get('door', 'short'), [('', 'Без проёма'), ('short', 'На короткой стене'), ('long', 'На длинной стене')])}
 <div class="fields if-door">{_num('door_w', p.get('door_w', ''), 'Ширина проёма, м', '0.05', '0,8')}{_num('door_h', p.get('door_h', ''), 'Высота проёма, м', '0.05', '1,8')}</div>
@@ -139,27 +134,22 @@ def staff_3d_html(p):
 {_radio('win_n', str(p.get('win_n', '1')), [('0', 'Без окон'), ('1', '1'), ('2', '2'), ('3', '3'), ('4', '4')])}
 <div class="fields">{''.join(sel(i) for i in range(1, 5))}
 <div class="if-w1">{_num('win_w', p.get('win_w', ''), 'Ширина окна, м', '0.05', '0,5')}</div><div class="if-w1">{_num('win_h', p.get('win_h', ''), 'Высота окна, м', '0.05', '0,4')}</div></div>
-<p class="muted small">Дверь — по центру стены (если на стене примыкание перегородки — посередине ближайшей комнаты); лицевая стена — та, что видна на картинке, там же веранда. Окна — равномерно, мимо двери и перегородок.</p>
-</div></section>'''
+<p class="muted small">Дверь — по центру стены (если там примыкает перегородка — посередине ближайшей комнаты). Каждое окно — на своей стене; «спереди» — стены, которые видны в виде «Снаружи», там же веранда. Окна ставятся мимо двери и перегородок.</p>
+<p class="muted small">Крыша, пол и потолок — то, что отмечено в «Пиломатериалах»; тип крыши и веранда — в блоке «Крыша и пиломатериалы». Без кровли, металла и утепления. Дверь и окна — только проёмы.</p>
+</div></div></section>'''
 
 
 def staff_3d_page(S, embed=False):
     """Вращаемая 3D «для нас» (three.js): детали по наведению, размеры, расчёт крыши и пиломатериалов с подсветкой.
     embed — встроенная в форму КП (компактно, расчёт по кнопке). Только для сотрудников (за входом в CRM)."""
-    m = lambda v: ('%g' % round(float(v), 2)).replace('.', ',')
-    kind = 'Дом' if S['type'] == 'дом' else 'Баня'
-    bits = [f"{kind} {m(S['L'])} × {m(S['W'])} м", '2 этажа' if int(S['floors']) == 2 else '1 этаж']
-    if S.get('door'):
-        bits.append(f"дверь {m(S['dw'])} × {m(S['dh'])} м")
-    if S.get('wins'):
-        bits.append(f"окна {len(S['wins'])} шт")
+    from kp import render3d
+    bits = render3d.staff_bits(S)
     chips = ''.join(f'<button type="button" class="c" data-g="{g}" hidden>{t}</button>'
                     for g, t in (('roof', 'Крыша'), ('ceiling', 'Потолок'), ('floor', 'Пол'), ('found', 'Фундамент')))
     views = ''.join(f'<button type="button" class="c v{" on" if k == "out" else ""}" data-view="{k}">{t}</button>'
                     for k, t in (('out', 'Снаружи'), ('top', 'Сверху'), ('front', 'Длинная стена'), ('side', 'Короткая стена'), ('back', 'Сзади')))
     extra = ('<button type="button" class="c t" data-t="see">Стены насквозь</button><button type="button" class="c t on" data-t="dims">Размеры</button>'
-             f'<button type="button" class="c t{"" if embed else " on"}" data-t="spec">Расчёт</button>'
-             + ('<button type="button" class="c t" data-t="full">⤢ На весь экран</button>' if embed else ''))
+             f'<button type="button" class="c t{"" if embed else " on"}" data-t="spec">Расчёт</button>')
     return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#24382b"><title>3D для нас · {e(bits[0])} · Громов Лес CRM</title>
@@ -177,6 +167,7 @@ body{{display:flex;flex-direction:column;-webkit-user-select:none;user-select:no
 #v3d{{position:relative;flex:1;min-width:0;background:linear-gradient(#f4ede0,#e2d6be);overflow:hidden}}
 #v3d canvas{{display:block;width:100%;height:100%;touch-action:none}}
 #v3d-msg{{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#7a6c57;pointer-events:none}}
+#v3d-msg.soft{{inset:auto;top:10px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(36,56,43,.85);color:#fff;font-size:12px;z-index:2}}
 #dims{{position:absolute;inset:0;pointer-events:none;overflow:hidden}}
 .dim{{position:absolute;left:0;top:0;padding:2px 8px;border-radius:999px;background:#fffdf8;border:1px solid #d6c4a0;font-size:12px;font-weight:600;white-space:nowrap;color:#24382b}}
 .dim.op{{background:#24382b;color:#f3ecdf;border-color:#24382b}}
@@ -192,19 +183,19 @@ body.spec-open #spec{{display:block}}
 .row.b b{{color:#24382b;font-weight:700}} .row.hl{{cursor:pointer}} .row.hl:hover{{background:#f3ead8}}
 .row.hl span::before{{content:'◉ ';color:#d8c39b}} .row.sel{{background:#dcebd3}} .row.sel span::before{{color:#2f8a3a}}
 .note{{margin:10px 14px 16px;font-size:12px;color:#8a7a62}}
-body.embed .bar{{display:none}} body.embed .tools{{padding:6px 8px;gap:4px}} body.embed .c{{font-size:12px;padding:5px 9px}}
-body.embed #spec{{position:absolute;right:0;top:0;bottom:0;width:min(330px,85%);box-shadow:-6px 0 18px rgba(0,0,0,.12);z-index:3}}
-body.embed .main{{position:relative}} body.embed .hint{{display:none}}
+body.embed .bar{{padding:6px 10px;gap:4px 10px}} body.embed .bar b,body.embed .bar span:last-child{{display:none}} body.embed .tools{{padding:6px 8px;gap:4px}} body.embed .c{{font-size:12px;padding:5px 9px}}
+body.embed #spec{{width:310px}} body.embed .main{{position:relative}} body.embed .hint{{display:none}}
+@media (max-width:859px){{body.embed #spec{{position:absolute;right:0;top:0;bottom:0;width:min(330px,85%);max-height:none;box-shadow:-6px 0 18px rgba(0,0,0,.12);z-index:3}} body.embed .main{{flex-direction:row}}}}
 @media (max-width:760px){{.main{{flex-direction:column}} #spec{{width:auto;max-height:46%;border-left:0;border-top:1px solid #dccfb6}} .hint{{display:none}}}}
 </style>
 <script type="importmap">{{"imports":{{"three":"/static/three.module.min.js?v=1"}}}}</script></head>
 <body class="{"embed" if embed else "spec-open"}">
-<div class="bar"><b>3D для нас</b><span>{e(' · '.join(bits))}</span><span>клиент не видит · без кровли, металла и утепления</span></div>
+<div class="bar"><b>3D для нас</b><span id="bits">{e(' · '.join(bits))}</span><span>клиент не видит · без кровли, металла и утепления</span></div>
 <div class="tools">{chips}<i class="sep"></i>{extra}<i class="sep"></i>{views}</div>
 <div class="main"><div id="v3d"><div id="dims"></div><div id="tip" hidden></div><div id="v3d-msg">Загружаем модель…</div>
 <div class="hint">Крутить — мышью или пальцем · приблизить — колёсиком или двумя пальцами · сдвинуть — правой кнопкой · наведите на деталь — её размер</div></div>
 <aside id="spec"><h2>Что считаем</h2><div id="spec-body"></div></aside></div>
-<script type="module" src="/static/staff3d.js?v=5"></script></body></html>'''
+<script type="module" src="/static/staff3d.js?v=7"></script></body></html>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

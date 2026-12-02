@@ -437,6 +437,14 @@ table.ct-pays tr.tot td:first-child{border-radius:9px 0 0 9px}table.ct-pays tr.t
 table.ct-pays{border-collapse:separate;border-spacing:0}
 .ct #ct-dhint{margin:6px 0 10px}
 
-.kp-3d-frame{position:relative;aspect-ratio:4/3.3;background:#efe7d7;border-radius:8px;overflow:hidden;margin-bottom:10px;display:flex;align-items:center;justify-content:center}
+.kp-3d-frame{position:relative;height:min(76vh,720px);min-height:420px;background:#efe7d7;border-radius:8px;overflow:hidden;margin-bottom:10px;display:flex;align-items:center;justify-content:center}
 .kp-3d-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .kp-3d-frame span{position:absolute;font-size:13px}
+
+/* 3D для нас — внизу формы КП, во всю ширину: модель + проёмы справа */
+.kp-staff3d{margin-top:16px}.kp-staff3d .ph{gap:12px;flex-wrap:wrap}.kp-staff3d .ph .muted{flex:1;min-width:200px}
+.st-wrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
+.st-wrap .kp-3d-frame{margin-bottom:0}
+@media (max-width:900px){.st-wrap{grid-template-columns:1fr}.kp-3d-frame{height:68vh;min-height:360px}}
+.st-side .fields{grid-template-columns:1fr}.st-side .fields select{width:100%;min-width:0;font-size:13px}.st-side .if-w1,.st-side .if-w2,.st-side .if-w3,.st-side .if-w4{min-width:0}
+.st-side{min-width:0}
