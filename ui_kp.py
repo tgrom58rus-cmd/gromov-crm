@@ -9,7 +9,9 @@ from ui import max_button, page
 DEFAULTS = {'project_type': 'баня', 'floors': '1', 'length': '6', 'width': '4', 'height': '2.5', 'height2': '2.2', 'ridge': '2',
             'diameter': '20-25', 'cut_style': 'чаша', 'partitions': 'no', 'partition_length': '', 'partitions2': 'same',
             'extension_mode': 'none', 'extension_side': 'short', 'veranda_length': '', 'veranda_width': '', 'overhang_length': '', 'flat_crown': '',
-            'delivery_mode': 'pickup', 'city': '', 'distance': ''}
+            'delivery_mode': 'pickup', 'city': '', 'distance': '',
+            'door': 'short', 'door_w': '', 'door_h': '', 'win_n': '1', 'win1': 'lf', 'win2': 'lb', 'win3': 'sf', 'win4': 'sb', 'win_w': '', 'win_h': ''}
+WIN_OPTS = (('lf', 'Длинная стена, лицевая'), ('lb', 'Длинная стена, задняя'), ('sf', 'Короткая стена, лицевая'), ('sb', 'Короткая стена, задняя'))
 
 
 def _radio(name, value, options, cls='seg'):
@@ -82,6 +84,7 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <label class="note-l">Ссылка на модель — клиент увидит только свой сруб, без цен
 <div class="kp-link"><input id="kp-link" readonly value="" onclick="this.select()"><button type="button" class="btn" id="kp-copy" data-copy="">Копировать</button></div></label>
 </div></section>
+{staff_3d_html(p)}
 <section class="panel"><header class="ph"><h2>Позиции КП</h2></header><div class="pb">
 <div id="kp-error" class="err" hidden></div>
 <table class="items" id="items"><tbody></tbody></table>
@@ -113,6 +116,27 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 </div></div></form>
 <script id="kp-init" type="application/json">{init}</script>'''
     return page('КП', body, active='kp', csrf=csrf, user=me, **kw)
+
+
+def staff_3d_html(p):
+    """3D «для нас»: крыша, пол, потолок (по галочкам пиломатериалов) и проёмы. Клиенту не уходит — ни в PDF, ни в договор."""
+    def sel(i):
+        cur = p.get(f'win{i}') or DEFAULTS[f'win{i}']
+        opts = ''.join(f'<option value="{v}"{" selected" if v == cur else ""}>{t}</option>' for v, t in WIN_OPTS)
+        return f'<div class="if-w{i}"><label>Окно {i}<select name="win{i}">{opts}</select></label></div>'
+    return f'''<section class="panel kp-staff3d"><header class="ph"><h2>3D для нас</h2><span class="muted small">клиент не видит</span></header><div class="pb">
+<div class="kp-3d-img"><img id="kp-st-out" alt="3D: снаружи, с крышей" hidden><span id="kp-st-out-w" class="muted">Появится после расчёта…</span></div>
+<div class="kp-3d-img" style="margin-top:10px"><img id="kp-st-top" alt="3D: сверху без крыши — пол и потолок" hidden><span id="kp-st-top-w" class="muted"></span></div>
+<p class="muted small">Крыша — стропила и обрешётка, пол и потолок — балки и доски: показываем то, что отмечено в «Пиломатериалах» ниже. Без кровли, металла и утепления. Дверь и окна — только проёмы.</p>
+<b class="small">Дверной проём</b>
+{_radio('door', p.get('door', 'short'), [('', 'Без проёма'), ('short', 'На короткой стене'), ('long', 'На длинной стене')])}
+<div class="fields if-door">{_num('door_w', p.get('door_w', ''), 'Ширина проёма, м', '0.05', '0,8')}{_num('door_h', p.get('door_h', ''), 'Высота проёма, м', '0.05', '1,8')}</div>
+<b class="small">Окна</b>
+{_radio('win_n', str(p.get('win_n', '1')), [('0', 'Без окон'), ('1', '1'), ('2', '2'), ('3', '3'), ('4', '4')])}
+<div class="fields">{''.join(sel(i) for i in range(1, 5))}
+<div class="if-w1">{_num('win_w', p.get('win_w', ''), 'Ширина окна, м', '0.05', '0,5')}</div><div class="if-w1">{_num('win_h', p.get('win_h', ''), 'Высота окна, м', '0.05', '0,4')}</div></div>
+<p class="muted small">Дверь — по центру стены (если на стене примыкание перегородки — посередине ближайшей комнаты); лицевая стена — та, что видна на картинке, там же веранда. Окна — равномерно, мимо двери и перегородок.</p>
+</div></section>'''
 
 
 def lumber_parts_html(v, name='lumber_parts'):

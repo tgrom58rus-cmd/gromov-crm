@@ -323,7 +323,8 @@ document.addEventListener('change', function (e) {
   var PARAMS = ['project_type', 'floors', 'length', 'width', 'height', 'height2', 'ridge', 'diameter', 'cut_style', 'flat_crown', 'partitions',
                 'partition_length', 'partitions2', 'extension_mode', 'extension_side', 'veranda_length', 'veranda_width', 'overhang_length', 'delivery_mode', 'city', 'distance',
                 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'roof_sum', 'lumber_price', 'lumber_m3', 'lumber_sum',
-                'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling'];
+                'lumber_parts', 'lumber_m3_roof', 'lumber_m3_floor', 'lumber_m3_ceiling',
+                'door', 'door_w', 'door_h', 'win_n', 'win1', 'win2', 'win3', 'win4', 'win_w', 'win_h'];
   var ROOF = 'Кровельные работы', LUMBER = 'Пиломатериалы', roofData = null;
   function fnum(x, d) { return Number(x).toLocaleString('ru-RU', {minimumFractionDigits: d || 0, maximumFractionDigits: d || 0}); }
   function roofRender(R) {
@@ -410,7 +411,7 @@ document.addEventListener('change', function (e) {
         if (my !== seq) return;
         if (!d.ok) { errEl.textContent = d.error || 'Проверьте параметры'; errEl.hidden = false; return; }
         errEl.hidden = true;
-        model(d); roofRender(d.roof);
+        model(d); staff(d); roofRender(d.roof);
         if (modelOnly) return;
         // свои суммы и снятые галочки сохраняем; «Пересчитать по формулам» (force) — всё по расчёту
         var custom = rows.filter(function (r) { return r.custom; }), old = {};
@@ -441,7 +442,28 @@ document.addEventListener('change', function (e) {
       im.src = '/kp/model.png?' + q;
     }, 700);
   }
+  // 3D «для нас»: две картинки по очереди (снаружи с крышей, потом сверху)
+  var stQ = '', stTimer = null;
+  function staff(d) {
+    var o = document.getElementById('kp-st-out'), t = document.getElementById('kp-st-top');
+    if (!d.staff_q || !o || d.staff_q === stQ) return;
+    stQ = d.staff_q; clearTimeout(stTimer);
+    var ow = document.getElementById('kp-st-out-w'), tw = document.getElementById('kp-st-top-w');
+    ow.textContent = 'Рисуем модель…'; ow.hidden = false; o.classList.add('busy'); t.classList.add('busy');
+    stTimer = setTimeout(function () {
+      var q = stQ;
+      var load = function (img, w, view, next) {
+        var im = new Image();
+        im.onload = function () { if (q !== stQ) return; img.src = im.src; img.hidden = false; w.hidden = true; img.classList.remove('busy'); if (next) next(); };
+        im.onerror = function () { if (q === stQ) w.textContent = 'Не получилось нарисовать модель'; };
+        im.src = '/kp/staff.png?' + q + '&view=' + view;
+      };
+      load(o, ow, 'out', function () { if (t.hidden) { tw.textContent = 'Рисуем вид сверху…'; tw.hidden = false; } load(t, tw, 'top'); });
+    }, 900);
+  }
   function vis() {
+    var wn = +val('win_n') || 0; for (var wi = 1; wi <= 4; wi++) show('.if-w' + wi, wi <= wn);
+    show('.if-door', !!val('door'));
     var f2 = val('floors') === '2', p = val('partitions'), ext = val('extension_mode'), dm = val('delivery_mode');
     show('.if-2fl', f2); show('.if-pcustom', p === 'custom'); show('.if-p2', f2 && p !== 'no');
     show('.if-ver', ext === 'veranda'); show('.if-ovh', ext === 'overhang'); show('.if-side', ext === 'veranda' || ext === 'overhang'); show('.if-city', dm === 'city'); show('.if-km', dm === 'manual');

@@ -402,7 +402,8 @@ async def kp_calc(request):
     mq = render3d.to_query(render3d.from_result(r))
     roof = roofcalc.calc(r['L'], r['W'], r.get('floors', 1), r.get('ridge') or 0, p)
     return web.json_response({'ok': True, 'roof': roof, 'items': s.items_for(r), 'total': int(round(r['total'])), 'object': s.object_line(r),
-                              'model_q': mq, 'model_url': render3d.pretty_url(render3d.site_url() + '/model?' + mq)})
+                              'model_q': mq, 'model_url': render3d.pretty_url(render3d.site_url() + '/model?' + mq),
+                              'staff_q': render3d.staff_query(render3d.staff_from(r, p))})
 
 
 RC_KEYS = ('L', 'W', 'floors', 'ridge', 'roof_ridge', 'roof_over', 'roof_rate', 'roof_area', 'lumber_parts',
@@ -421,6 +422,20 @@ async def roof_calc_api(request):
     except (ValueError, ZeroDivisionError):
         return web.json_response({'ok': False, 'error': 'Проверьте значения'})
     return web.json_response({'ok': True, 'roof': roof})
+
+
+async def kp_staff_png(request):
+    # 3D «для нас» (только сотрудники): снаружи с крышей / сверху без крыши — пол и потолок; проёмы двери и окон
+    from kp import render3d
+    S = render3d.from_query(request.query)
+    if not S.get('staff'):
+        raise web.HTTPBadRequest()
+    try:
+        data = await asyncio.to_thread(render3d.staff_png, S, request.query.get('view', 'out'), 1200, 800)
+    except Exception:
+        log.exception('staff.png failed')
+        raise web.HTTPInternalServerError()
+    return web.Response(body=data, content_type='image/png', headers={'Cache-Control': 'private, max-age=86400'})
 
 
 async def kp_model_png(request):
@@ -877,7 +892,7 @@ def make_app():
     r.add_get('/tasks', tasks); r.add_get('/stats', stats)
     r.add_get('/settings', settings); r.add_post('/settings/tg', settings_tg); r.add_get('/ui/tg-status', tg_status); r.add_get('/settings/tg-qr.svg', tg_qr); r.add_post('/settings/password', settings_password)
     r.add_post('/settings/users', settings_users); r.add_post('/settings/users/{id:\\d+}/toggle', settings_toggle)
-    r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
+    r.add_get('/kp/model.png', kp_model_png); r.add_get('/kp/staff.png', kp_staff_png); r.add_get('/kp', kp_get); r.add_post('/kp/calc', kp_calc); r.add_post('/kp/make', kp_make)
     r.add_get('/kp/{id:\\d+}', kp_view); r.add_get('/kp/{id:\\d+}.pdf', kp_pdf)
     r.add_get('/roofcalc', roof_calc_api); r.add_get('/contract/new', contract_new); r.add_post('/contract/make', contract_make)
     r.add_get('/contract/{id:\\d+}', contract_view); r.add_get('/contract/{id:\\d+}.docx', contract_docx)

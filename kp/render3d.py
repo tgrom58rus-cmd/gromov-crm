@@ -53,6 +53,15 @@ def from_query(q):
     S['ext'] = {'v': 'veranda', 'o': 'overhang'}.get(g('e'), 'none')
     S['vl'] = _f(g('vl'), 2, .5, 6); S['vw'] = _f(g('vw'), 4, .5, 16); S['ol'] = _f(g('ol'), 2, .5, 12)
     S['side'] = 'long' if g('vs') == 'l' else 'short'     # веранда / выносы: по короткой (торец) или по длинной стене
+    if str(g('sx')) == '1':      # картинка «для нас» (только CRM): крыша, пол, потолок, проёмы
+        S['staff'] = True
+        S['sp'] = ''.join(c for c in 'rfc' if c in str(g('sp') or ''))
+        S['rh'] = _f(g('rh'), S['R'] or 1.5, .3, 5); S['ro'] = _f(g('ro'), .5, 0, 1.5)
+        S['door'] = g('dr') if g('dr') in ('l', 's') else ''
+        S['dw'] = _f(g('dw'), .8, .5, 1.6); S['dh'] = _f(g('dh'), 1.8, 1.2, 2.2)
+        wins = [w for w in str(g('w') or '').split(',') if w in WIN_CODES][:4]
+        S['wins'] = wins[:int(_f(g('wn'), len(wins), 0, 4))]
+        S['ww'] = _f(g('ww'), .5, .3, 1.5); S['wh'] = _f(g('wh'), .4, .2, 1.2)
     return S
 
 
@@ -209,8 +218,200 @@ def build_logs(S):
     elif ver:
         xf = A / 2 + vl
         strips += [(A / 2, -vw / 2, xf, -vw / 2), (A / 2, vw / 2, xf, vw / 2), (xf, -vw / 2, xf, vw / 2)]
-    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, extZ=extZ, r=r, dmin=dmin, dmax=dmax, rmin=p * .58, strips=strips)
+    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, extZ=extZ, r=r, dmin=dmin, dmax=dmax, rmin=p * .58, strips=strips,
+                p=p, n=n, n1=n1, two=two)
+    if S.get('staff'):
+        info['ops'] = ops = _openings(S, A, B, r, p)
+        out = _cut(out, ops, A, B)
     return out, info
+
+
+# ------------------------------------------------------------------ только CRM «для нас»: проёмы, крыша, пол, потолок
+BOARD_KINDS = ('board', 'beam', 'rafter', 'batten')
+WIN_CODES = ('lf', 'lb', 'sf', 'sb')       # окно: длинная/короткая стена, лицевая (видна на картинке) / задняя
+WIN_FACE = {'lf': 'z+', 'lb': 'z-', 'sf': 'x+', 'sb': 'x-'}
+
+
+def _slots(Lf, blocked, w, k, margin=.35):
+    """Центры k проёмов шириной w на стене длиной Lf: мимо углов и примыканий перегородок, равномерно."""
+    free = [(-Lf / 2 + margin, Lf / 2 - margin)]
+    for b0, b1 in sorted(blocked):
+        nxt = []
+        for a0, a1 in free:
+            if b1 <= a0 or b0 >= a1:
+                nxt.append((a0, a1))
+                continue
+            if b0 > a0:
+                nxt.append((a0, b0))
+            if b1 < a1:
+                nxt.append((b1, a1))
+        free = nxt
+    cnt = [0] * len(free)
+    for _ in range(k):
+        best, bi = None, -1
+        for i, (a0, a1) in enumerate(free):
+            seg = (a1 - a0) / (cnt[i] + 1)
+            if seg >= w + .15 and (best is None or (seg, (a0 + a1)) > best):
+                best, bi = (seg, a0 + a1), i
+        if bi < 0:
+            break
+        cnt[bi] += 1
+    out = []
+    for (a0, a1), m in zip(free, cnt):
+        out += [a0 + (j + 1) * (a1 - a0) / (m + 1) for j in range(m)]
+    return out
+
+
+def _openings(S, A, B, r, p):
+    """Проёмы: (стена, центр вдоль стены, ширина, низ, верх) — без самих дверей и окон, только отверстия.
+    Дверь — по центру выбранной стены (лицевой: там же веранда), окна — равномерно, мимо двери и перегородок."""
+    H1 = S['H1']
+    flen = {'z+': A, 'z-': A, 'x+': B, 'x-': B}
+    gap = r + .12
+    blocked = {k: [] for k in flen}
+    if S['part'] in ('1', '2'):
+        blocked['z+'].append((-gap, gap)); blocked['z-'].append((-gap, gap))
+    if S['part'] == '2':
+        blocked['x+'].append((B * .12 - gap, B * .12 + gap))
+    ops = []
+    y0 = r + p * 1.5                                   # порог чуть выше пола
+    dtop = min(y0 + S['dh'], H1 - p)
+    if S.get('door') in ('l', 's'):
+        f = 'z+' if S['door'] == 'l' else 'x+'
+        c = _slots(flen[f], blocked[f], S['dw'], 1)
+        if c:
+            ops.append((f, c[0], S['dw'], y0, dtop, 'door'))
+            blocked[f].append((c[0] - S['dw'] / 2 - .25, c[0] + S['dw'] / 2 + .25))
+    wy0 = y0 + 1.05                                    # низ окна ~1,05 м от пола
+    wtop = min(wy0 + S['wh'], H1 - p * 1.5)
+    wy0 = max(min(wy0, wtop - S['wh']), .6)
+    by_face = {}
+    for w in S.get('wins') or ():
+        by_face[WIN_FACE[w]] = by_face.get(WIN_FACE[w], 0) + 1
+    for f, k in by_face.items():
+        for c in _slots(flen[f], blocked[f], S['ww'], k):
+            ops.append((f, c, S['ww'], wy0, wtop, 'win'))
+    return ops
+
+
+def _cut(out, ops, A, B):
+    """Разрезать брёвна стен там, где проёмы (центр бревна по высоте — внутри проёма)."""
+    res = []
+    for lg in out:
+        length, rs, axis, (x, y, z), kind, course = lg
+        if kind != 'wall' or axis not in ('x', 'z'):
+            res.append(lg)
+            continue
+        mid = x if axis == 'x' else z
+        segs = [(mid - length / 2, mid + length / 2)]
+        for f, c, w, y0, y1, _ in ops:
+            if not (y0 <= y <= y1):
+                continue
+            if axis == 'x' and not (f[0] == 'z' and abs(z - (B / 2 if f[1] == '+' else -B / 2)) < 1e-6):
+                continue
+            if axis == 'z' and not (f[0] == 'x' and abs(x - (A / 2 if f[1] == '+' else -A / 2)) < 1e-6):
+                continue
+            nxt = []
+            for a0, a1 in segs:
+                if c + w / 2 <= a0 or c - w / 2 >= a1:
+                    nxt.append((a0, a1)); continue
+                if c - w / 2 > a0:
+                    nxt.append((a0, c - w / 2))
+                if c + w / 2 < a1:
+                    nxt.append((c + w / 2, a1))
+            segs = nxt
+        if len(segs) == 1 and abs(segs[0][1] - segs[0][0] - length) < 1e-9:
+            res.append(lg)
+            continue
+        for a0, a1 in segs:
+            if a1 - a0 > .05:
+                cc = (a0 + a1) / 2
+                res.append((a1 - a0, rs, axis, (cc, y, z) if axis == 'x' else (x, y, cc), kind, course))
+    return res
+
+
+def _obox(c, u, v, w, hu, hv, hw, kind, tint):
+    """Брус/доска: центр c, оси u, v, w (единичные), полуразмеры — в формате сетки бревна."""
+    c = np.array(c, float); ax = [np.array(a, float) for a in (u, v, w)]; hs = (hu, hv, hw)
+    P, N, tris = [], [], []
+    for i in range(3):
+        a, b, d = ax[i], ax[(i + 1) % 3], ax[(i + 2) % 3]
+        ha, hb, hd = hs[i], hs[(i + 1) % 3], hs[(i + 2) % 3]
+        for sgn in (1, -1):
+            fc = c + a * ha * sgn
+            o = len(P)
+            P += [fc + b * hb + d * hd, fc - b * hb + d * hd, fc - b * hb - d * hd, fc + b * hb - d * hd]
+            N += [a * sgn] * 4
+            tris += [(o, o + 1, o + 2), (o, o + 2, o + 3)]
+    P = np.array(P, float); N = np.array(N, float)
+    return P, N, np.zeros(len(P)), np.zeros(len(P)), np.array(tris), tint, 0.0, kind
+
+
+def _boards(S, info, view):
+    """Наши работы из дерева: крыша (стропила 50×150, обрешётка 25×100), пол и потолок (балки 100×150, доски).
+    Без кровли, металла и утепления. view='top' — без крыши, потолок наполовину, чтобы был виден пол."""
+    A, B, top, r, p, n, n1 = (info[k] for k in ('A', 'B', 'top', 'r', 'p', 'n', 'n1'))
+    lift = info.get('lift', 0)
+    parts = S.get('sp', 'rfc')
+    rnd = random.Random(11)
+    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    M = []
+
+    def box(c, u, v, w, hu, hv, hw, kind):
+        M.append(_obox((c[0], c[1] + lift, c[2]), u, v, w, hu, hv, hw, kind, .92 + rnd.random() * .14))
+
+    yL = lambda i: r + i * p
+    inA, inB = A - .12, B - .12                       # внутри стен (концы прячутся в брёвнах)
+    nb = math.ceil(A / .6 - 1e-9) + 1
+    bx = [-A / 2 + .2 + i * (A - .4) / (nb - 1) for i in range(nb)]
+
+    def beams(yc):
+        for x in bx:
+            box((x, yc, 0), Z, Y, X, inB / 2, .075, .05, 'beam')
+
+    def deck(ytop, th, x0, x1):
+        k = max(1, int(inB / .156))
+        wd = inB / k
+        for j in range(k):
+            zc = -inB / 2 + (j + .5) * wd
+            box(((x0 + x1) / 2, ytop - th / 2, zc), X, Y, Z, (x1 - x0) / 2, th / 2, wd / 2 - .003, 'board')
+
+    yf = yL(1)                                         # верх пола — на уровне второго венца
+    if 'f' in parts:
+        beams(yf - .04 - .075)
+        deck(yf, .04, -inA / 2, inA / 2)
+    yc_top = yL(n - 1) + r                             # потолок — на верхнем венце длинных стен
+    half = view == 'top'
+    if 'c' in parts:
+        beams(yc_top - .075)
+        deck(yc_top + .025, .025, -inA / 2, 0 if half else inA / 2)
+    if info.get('two'):                                # перекрытие между этажами: пол 2 этажа сверху, потолок 1 этажа снизу
+        y2 = yL(n1) + r * .2
+        if 'f' in parts or 'c' in parts:
+            beams(y2 - .04 - .075)
+        if 'f' in parts:
+            deck(y2, .04, -inA / 2, inA / 2)
+        if 'c' in parts:
+            deck(y2 - .04 - .15, .025, -inA / 2, inA / 2)
+    if 'r' in parts and view != 'top':
+        h, over = S.get('rh', 1.5), S.get('ro', .5)
+        hs = B / 2
+        Ltot = math.hypot(hs + over, (hs + over) * h / hs)
+        ridge = np.array([0, top + h, 0])
+        npairs = math.ceil(A / .6 - 1e-9) + 1
+        for sgn in (1, -1):
+            dn = _normalize(np.array([0, -h, sgn * hs])); nr = _normalize(np.array([0, hs, sgn * h]))
+            for i in range(npairs):
+                x = -A / 2 + i * A / (npairs - 1)
+                c = ridge + dn * Ltot / 2 + nr * .075 + np.array([x, 0, 0])
+                box(c, dn, nr, X, Ltot / 2, .075, .025, 'rafter')
+            rows = math.ceil(Ltot / .35 - 1e-9) + 1
+            for j in range(rows):
+                t = .06 + j * (Ltot - .12) / (rows - 1)
+                c = ridge + dn * t + nr * (.15 + .0125)
+                box(c, X, nr, dn, A / 2 + over, .0125, .05, 'batten')
+        info['roof_top'] = top + h + .2
+    return M
 
 
 # ------------------------------------------------------------------ сетка бревна
@@ -356,7 +557,7 @@ def _raster(TQ, W_, H_):
     return zbuf.reshape(H_, W_), tbuf.reshape(H_, W_), abuf.reshape(H_, W_), bbuf.reshape(H_, W_)
 
 
-def render(S, width=1200, height=800, labels=True, title=True):
+def render(S, width=1200, height=800, labels=True, title=True, view='out'):
     logs, info = build_logs(S)
     _CTX['wild'] = S['cut'] == 'дикий'; _CTX['rmin'] = info['rmin']
     lift = LIFT if S.get('found', FOUNDATION) else 0
@@ -364,11 +565,13 @@ def render(S, width=1200, height=800, labels=True, title=True):
     if lift:
         meshes += [_box_mesh(*st) for st in info['strips']]
         info = dict(info, top=info['top'] + lift, lift=lift)
+    if S.get('staff'):
+        meshes += _boards(S, dict(info, top=info['top'] - lift, lift=lift), view)
     ss = 1.6   # суперсэмплинг: сглаживание краёв
     W_, H_ = int(width * ss), int(height * ss)
     # камера: тот же ракурс, что у живой модели
     center = np.array([info['extX'] / 2, info['top'] * .42, info['extZ'] / 2])
-    vdir = _normalize(np.array([1, .62, 1.25]))
+    vdir = _normalize(np.array([.42, 2.1, .78]) if view == 'top' else np.array([1, .62, 1.25]))
     dist = max(info['A'] + info['extX'], info['B'] + info['extZ'], info['top']) * 3.2
     eye = center + vdir * dist
     fwd = _normalize(center - eye); right = _normalize(np.cross(fwd, [0, 1, 0])); up = np.cross(right, fwd)
@@ -382,7 +585,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
     allP = np.vstack([m[0] for m in meshes] + [np.array([[-info['A'] / 2 - 1, 0, info['B'] / 2 + info['extZ'] + 1], [info['A'] / 2 + info['extX'] + 1, 0, -info['B'] / 2 - 1]])])
     pr = project(allP)
     mn, mx = pr[:, :2].min(0), pr[:, :2].max(0)
-    top_pad = .16 if title else .07
+    top_pad = (.24 if S.get('staff') else .16) if title else .07
     sc = min(W_ * .86 / (mx[0] - mn[0]), H_ * (1 - top_pad - .1) / (mx[1] - mn[1]))
     ox = W_ / 2 - (mn[0] + mx[0]) / 2 * sc
     oy = H_ * (top_pad + (1 - top_pad - .06)) / 2 + (mn[1] + mx[1]) / 2 * sc
@@ -392,11 +595,13 @@ def render(S, width=1200, height=800, labels=True, title=True):
     fill = _normalize(np.array([-10, 6, -8.]))
     # все видимые треугольники сцены — одним массивом
     TQ, TN, TU, TC, TM = [], [], [], [], []
+    honest = bool(S.get('staff'))
     tints, seeds = [], []
     for mi, (P, N, U, CAP, tris, tint, seed, kind) in enumerate(meshes):
         tints.append(tint); seeds.append(seed)
         Q = to_screen(project(P))
-        T = tris[((N @ (-vdir)) > -.02)[tris].any(1)]       # отсечь задние грани
+        fac = (N @ vdir) if (kind in BOARD_KINDS or honest) else (N @ (-vdir))   # картинка «для нас»: отсекаем по-честному
+        T = tris[(fac > -.02)[tris].any(1)]       # отсечь задние грани
         TQ.append(Q[T]); TN.append(N[T]); TU.append(U[T]); TC.append(CAP[T]); TM.append(np.full(len(T), mi, np.int32))
     TQ = np.concatenate(TQ).astype(np.float32); TN = np.concatenate(TN).astype(np.float32)
     TU = np.concatenate(TU).astype(np.float32); TC = np.concatenate(TC).astype(np.float32); TM = np.concatenate(TM)
@@ -425,8 +630,9 @@ def render(S, width=1200, height=800, labels=True, title=True):
     HY, HX = np.nonzero(hit)
     tints_a = np.array(tints, np.float32); seeds_a = np.array(seeds, np.float32)
     side = np.array([232, 176, 102], np.float32)
-    found_a = np.array([m[7] == 'found' for m in meshes])
-    concrete = np.array([200, 193, 179], np.float32)
+    KCOL = {'found': (200, 193, 179), 'board': (232, 203, 156), 'beam': (214, 176, 122), 'rafter': (222, 186, 134), 'batten': (236, 210, 166)}
+    found_a = np.array([m[7] in KCOL for m in meshes])
+    mcol = np.array([KCOL.get(m[7], (0, 0, 0)) for m in meshes], np.float32)
     for c0 in range(0, len(HY), 300_000):          # освещение кусками — меньше памяти
         yy_, xx_ = HY[c0:c0 + 300_000], HX[c0:c0 + 300_000]
         ti = tri_id[yy_, xx_]; w0 = wa[yy_, xx_][:, None]; w1 = wb[yy_, xx_][:, None]; w2 = 1 - w0 - w1
@@ -437,6 +643,8 @@ def render(S, width=1200, height=800, labels=True, title=True):
         tint = tints_a[mid]; seed = seeds_a[mid]
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
         light = .74 + .08 * n[:, 1] + .46 * np.clip(n @ sun, 0, 1) + .1 * np.clip(n @ fill, 0, 1)
+        if honest:   # честные грани освещены солнцем сильнее — приглушаем до тона обычной картинки
+            light = .6 + .07 * n[:, 1] + .3 * np.clip(n @ sun, 0, 1) + .06 * np.clip(n @ fill, 0, 1)
         grain = 1 + .055 * np.sin(u * math.tau * 9 + seed) + .035 * np.sin(u * math.tau * 23 + seed * 2.3) + .02 * np.sin(u * math.tau * 51 + seed)
         col = side[None] * (grain * tint)[:, None]
         rad = np.clip(cr - .0001, 0, 1)
@@ -444,7 +652,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
         capcol = np.where((rad > .9)[:, None], np.array([150, 102, 56], np.float32)[None], np.array([238, 205, 148], np.float32)[None] * rings[:, None])
         col = np.where((cr > 0)[:, None], capcol, col) * light[:, None]
         gray = col.mean(1, keepdims=True); col = gray + (col - gray) * 1.12   # тёплая сосна, как на фото
-        col = np.where(found_a[mid][:, None], concrete[None] * light[:, None], col)   # бетонная лента
+        col = np.where(found_a[mid][:, None], mcol[mid] * (tint * light)[:, None], col)   # лента и доски — плоский цвет
         img[yy_, xx_] = np.clip(col, 0, 255).astype(np.uint8)
     del tri_id, wa, wb, HY, HX
     # тонкий контур по перепадам глубины — брёвна читаются чётче
@@ -483,9 +691,21 @@ def render(S, width=1200, height=800, labels=True, title=True):
         d.line([pt((xh, lf, zf_)), pt((xh, top, zf_))], fill=(138, 90, 43), width=2)
         two = int(S['floors']) == 2
         pill((m_(S['H1']) + ' + ' + m_(S['H2']) if two else m_(S['H1'])) + ' м', pt((xh, (top + lf) / 2, zf_)))
-        if S['R'] > 0:
+        if S.get('staff') and view == 'top':
+            sp = S.get('sp', ''); lf_ = info.get('lift', 0); r_, p_, n_ = info['r'], info['p'], info['n']
+            if 'c' in sp:
+                pill('потолок', pt((-A / 4, r_ + (n_ - 1) * p_ + r_ + lf_ + .05, 0)))
+            if 'f' in sp:
+                pill('пол', pt((A / 4, (r_ + p_ if not info.get('two') else r_ + info['n1'] * p_) + lf_, 0)))
+        elif S['R'] > 0:
             pill('фронтон ' + m_(S['R']) + ' м', pt((-A / 2 - e - .2, top + S['R'] * .45, 0)))
         lng = S.get('side') == 'long'
+        for f_, c_, w_, y0_, y1_, k_ in (info.get('ops') or ()):
+            if k_ == 'door' and view != 'top':
+                lf_ = info.get('lift', 0)
+                ym_ = (y0_ + y1_) / 2 + lf_
+                q_ = (c_, ym_, B / 2 + .3) if f_ == 'z+' else (A / 2 + .3, ym_, c_)
+                pill('дверь ' + m_(w_) + ' × ' + m_(S['dh']) + ' м', pt(q_))
         if S['ext'] == 'veranda':
             vw_ = A if lng else B
             pill('веранда ' + m_(S['vl']) + ' × ' + m_(vw_) + ' м',
@@ -499,7 +719,16 @@ def render(S, width=1200, height=800, labels=True, title=True):
         d.text((width * .035, height * .035), f"{kind} {m_(S['L'])} × {m_(S['W'])} м", font=tf, fill=(36, 56, 43))
         sub = f"{'2 этажа' if int(S['floors']) == 2 else '1 этаж'} · бревно {S['d'].replace('-', '–')} см · " + {'чаша': 'рубка в чашу', 'дикий': 'дикий стиль', 'лапа': 'рубка в лапу'}[S['cut']]
         d.text((width * .035, height * .035 + tf.size * 1.35), sub, font=sf, fill=(122, 110, 93))
-        brand = 'ГРОМОВ ЛЕС · 3D-модель сруба'
+        if S.get('staff'):
+            sp = S.get('sp', '')
+            if view == 'top':
+                what = [x for c, x in (('f', 'пол'), ('c', 'потолок (наполовину, чтобы был виден пол)')) if c in sp]
+                line = 'Вид сверху без крыши: ' + (', '.join(what) if what else 'пол и потолок не считаем')
+            else:
+                what = [x for c, x in (('r', 'крыша — стропила и обрешётка'), ('f', 'пол'), ('c', 'потолок')) if c in sp]
+                line = 'Наши работы: ' + (', '.join(what) if what else 'только сруб') + ' · без кровли и утепления'
+            d.text((width * .035, height * .035 + tf.size * 1.35 + sf.size * 1.5), line, font=sf, fill=(95, 122, 82))
+        brand = 'ГРОМОВ ЛЕС · для сотрудников' if S.get('staff') else 'ГРОМОВ ЛЕС · 3D-модель сруба'
         d.text((width - width * .035 - d.textlength(brand, font=sf), height - height * .035 - sf.size), brand, font=sf, fill=(176, 122, 60))
     out = io.BytesIO(); im.save(out, 'PNG', compress_level=6)
     return out.getvalue()
@@ -538,6 +767,47 @@ def pretty_url(url):
         return urlunsplit((p.scheme, host + (f':{p.port}' if p.port else ''), p.path, p.query, p.fragment))
     except Exception:
         return url
+
+
+def staff_from(r, p):
+    """Параметры картинки «для нас»: результат расчёта + поля формы КП (части пиломатериалов, крыша, проёмы)."""
+    from . import roofcalc
+    S = from_result(r)
+    g = lambda k: str(p.get(k) or '').strip()
+    lp = g('lumber_parts')
+    on = {'roof', 'floor', 'ceiling'} if lp in ('', 'all') else set(lp.split(','))
+    q = dict(sx='1', sp=''.join(c for c, k in (('r', 'roof'), ('f', 'floor'), ('c', 'ceiling')) if k in on))
+    q['rh'] = roofcalc._f(g('roof_ridge'), 0) or S['R'] or roofcalc.DEFAULT_RIDGE
+    ro = g('roof_over'); q['ro'] = roofcalc._f(ro, roofcalc.OVERHANG) if ro else roofcalc.OVERHANG
+    q['dr'] = {'long': 'l', 'short': 's'}.get(g('door'), '')
+    for k, kk in (('door_w', 'dw'), ('door_h', 'dh'), ('win_w', 'ww'), ('win_h', 'wh')):
+        if g(k):
+            q[kk] = roofcalc._f(g(k), 0) or ''
+    wn = int(roofcalc._f(g('win_n'), 0)) if g('win_n') else 0
+    q['w'] = ','.join(g(f'win{i}') if g(f'win{i}') in WIN_CODES else 'lf' for i in range(1, min(wn, 4) + 1))
+    q['wn'] = min(wn, 4)
+    from urllib.parse import parse_qsl
+    full = dict(parse_qsl(to_query(S)))
+    full.update({k: ('%g' % v if isinstance(v, float) else v) for k, v in q.items() if v != ''})
+    return from_query(full)
+
+
+def staff_query(S):
+    m = lambda x: ('%g' % round(float(x), 2))
+    q = dict(sx=1, sp=S.get('sp', ''), rh=m(S['rh']), ro=m(S['ro']), dr=S.get('door', ''), dw=m(S['dw']), dh=m(S['dh']),
+             wn=len(S.get('wins') or ()), w=','.join(S.get('wins') or ()), ww=m(S['ww']), wh=m(S['wh']))
+    return to_query(S) + '&' + urlencode(q)
+
+
+@lru_cache(maxsize=16)
+def _staff_cached(query, view, width, height):
+    from urllib.parse import parse_qsl
+    return render(from_query(dict(parse_qsl(query))), width, height, True, True, view)
+
+
+def staff_png(S, view='out', width=1200, height=800):
+    """Картинка «для нас» (только CRM): снаружи с крышей или сверху без крыши."""
+    return _staff_cached(staff_query(S), 'top' if view == 'top' else 'out', int(width), int(height))
 
 
 def result_png(r, width=1200, height=800):
