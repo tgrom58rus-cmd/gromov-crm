@@ -50,8 +50,9 @@ def calc_banya(L,W,H,ridge,D,veranda_length=0,veranda_width=0,gables=True,roof=F
     if type(flat_crown) is not bool:raise ValueError('Выберите способ рубки первого венца.')
     # Устаревшие параметры крыши не участвуют в расчёте.
     veranda_length=parse_number(veranda_length,'veranda_length') if extension_mode=='veranda' else 0
-    veranda_width=parse_number(veranda_width,'veranda_width') if extension_mode=='veranda' else 0
-    if extension_mode=='veranda' and not (veranda_length and veranda_width):raise ValueError('Укажите длину и ширину веранды больше 0.')
+    # Ширина веранды не вводится: веранда во всю длину выбранной стены (короткой или длинной).
+    veranda_width=(max(L,W) if extension_side=='long' else min(L,W)) if extension_mode=='veranda' else 0
+    if extension_mode=='veranda' and not veranda_length:raise ValueError('Укажите длину веранды больше 0.')
     overhang_length=parse_number(overhang_length,'overhang_length') if extension_mode=='overhang' else 0
     if extension_mode=='overhang' and not overhang_length:raise ValueError('Укажите длину выносов больше 0.')
     if type(partitions) is not bool:raise ValueError('Выберите, нужны ли перегородки.')

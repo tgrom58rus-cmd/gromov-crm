@@ -83,7 +83,7 @@ def to_query(S):
         if int(S['floors']) == 2 and S['part2'] == 'none':
             q['p2'] = 'n'
     if S['ext'] == 'veranda':
-        q.update(e='v', vl=m(S['vl']), vw=m(S['vw']))
+        q.update(e='v', vl=m(S['vl']))   # ширина веранды = длина выбранной стены
     elif S['ext'] == 'overhang':
         q.update(e='o', ol=m(S['ol']))
     if S['ext'] in ('veranda', 'overhang') and S.get('side') == 'long':
@@ -115,7 +115,7 @@ def build_logs(S):
     ver, oh = S['ext'] == 'veranda', S['ext'] == 'overhang'
     lng = (ver or oh) and S.get('side') == 'long'          # веранда / выносы вдоль длинной стены (сторона +Z)
     wall = A if lng else B                                 # стена, к которой примыкает веранда
-    vl = S['vl'] if ver else 0; vw = min(S['vw'], wall) if ver else 0
+    vl = S['vl'] if ver else 0; vw = wall if ver else 0     # веранда во всю длину стены
     full = ver and vw > wall - .3
     ol = S['ol'] if oh else 0                              # вынос: на столько каждое бревно-выпуск выходит от стены
     ext = vl + .1 if ver else ol
@@ -197,12 +197,44 @@ def build_logs(S):
             add(vw + 2 * (rel if i == n - 1 else e), 1, 'z', xf, yS(i), 0, 'ver', i)
         for z in (-vw / 2, vw / 2):
             add(yS(n - 1), .9, 'y', xf, yS(n - 1) / 2, z, 'ver', 0)
-    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, extZ=extZ, r=r, dmin=dmin, dmax=dmax, rmin=p * .58)
+    # ленточный фундамент (только для вида): периметр, перегородки, веранда
+    strips = [(-A / 2, -B / 2, A / 2, -B / 2), (-A / 2, B / 2, A / 2, B / 2), (-A / 2, -B / 2, -A / 2, B / 2), (A / 2, -B / 2, A / 2, B / 2)]
+    if S['part'] in ('1', '2'):
+        strips.append((0, -B / 2, 0, B / 2))
+    if S['part'] == '2':
+        strips.append((0, B * .12, A / 2, B * .12))
+    if ver and lng:
+        zf = B / 2 + vl
+        strips += [(-vw / 2, B / 2, -vw / 2, zf), (vw / 2, B / 2, vw / 2, zf), (-vw / 2, zf, vw / 2, zf)]
+    elif ver:
+        xf = A / 2 + vl
+        strips += [(A / 2, -vw / 2, xf, -vw / 2), (A / 2, vw / 2, xf, vw / 2), (xf, -vw / 2, xf, vw / 2)]
+    info = dict(A=A, B=B, top=top, emax=emax, extX=extX, extZ=extZ, r=r, dmin=dmin, dmax=dmax, rmin=p * .58, strips=strips)
     return out, info
 
 
 # ------------------------------------------------------------------ сетка бревна
 RS = 16  # граней по окружности
+# Ленточный фундамент на картинке: в CRM — да, на сайте картинки без него (живая 3D на сайте — с лентой).
+FOUNDATION = True
+LIFT, STRIP = .45, .42
+
+
+def _box_mesh(x0, z0, x1, z1, h=LIFT, w=STRIP):
+    """Бетонная лента от (x0,z0) до (x1,z1) — в формате сетки бревна, kind='found'."""
+    xa, xb = min(x0, x1) - w / 2, max(x0, x1) + w / 2
+    za, zb = min(z0, z1) - w / 2, max(z0, z1) + w / 2
+    faces = [((0, 1, 0), [(xa, h, za), (xa, h, zb), (xb, h, zb), (xb, h, za)]),
+             ((1, 0, 0), [(xb, 0, za), (xb, h, za), (xb, h, zb), (xb, 0, zb)]),
+             ((-1, 0, 0), [(xa, 0, zb), (xa, h, zb), (xa, h, za), (xa, 0, za)]),
+             ((0, 0, 1), [(xb, 0, zb), (xb, h, zb), (xa, h, zb), (xa, 0, zb)]),
+             ((0, 0, -1), [(xa, 0, za), (xa, h, za), (xb, h, za), (xb, 0, za)])]
+    P, N, tris = [], [], []
+    for nrm, quad in faces:
+        o = len(P); P += quad; N += [nrm] * 4
+        tris += [(o, o + 1, o + 2), (o, o + 2, o + 3)]
+    P = np.array(P, float); N = np.array(N, float)
+    return P, N, np.zeros(len(P)), np.zeros(len(P)), np.array(tris), 1.0, 0.0, 'found'
 
 
 def _log_mesh(length, rs, axis, c, kind, course, dmin, dmax):
@@ -327,7 +359,11 @@ def _raster(TQ, W_, H_):
 def render(S, width=1200, height=800, labels=True, title=True):
     logs, info = build_logs(S)
     _CTX['wild'] = S['cut'] == 'дикий'; _CTX['rmin'] = info['rmin']
-    meshes = [_log_mesh(*lg, info['dmin'], info['dmax']) for lg in logs]
+    lift = LIFT if S.get('found', FOUNDATION) else 0
+    meshes = [_log_mesh(ln, rs, ax, (c[0], c[1] + lift, c[2]), kd, co, info['dmin'], info['dmax']) for ln, rs, ax, c, kd, co in logs]
+    if lift:
+        meshes += [_box_mesh(*st) for st in info['strips']]
+        info = dict(info, top=info['top'] + lift, lift=lift)
     ss = 1.6   # суперсэмплинг: сглаживание краёв
     W_, H_ = int(width * ss), int(height * ss)
     # камера: тот же ракурс, что у живой модели
@@ -389,6 +425,8 @@ def render(S, width=1200, height=800, labels=True, title=True):
     HY, HX = np.nonzero(hit)
     tints_a = np.array(tints, np.float32); seeds_a = np.array(seeds, np.float32)
     side = np.array([232, 176, 102], np.float32)
+    found_a = np.array([m[7] == 'found' for m in meshes])
+    concrete = np.array([200, 193, 179], np.float32)
     for c0 in range(0, len(HY), 300_000):          # освещение кусками — меньше памяти
         yy_, xx_ = HY[c0:c0 + 300_000], HX[c0:c0 + 300_000]
         ti = tri_id[yy_, xx_]; w0 = wa[yy_, xx_][:, None]; w1 = wb[yy_, xx_][:, None]; w2 = 1 - w0 - w1
@@ -406,6 +444,7 @@ def render(S, width=1200, height=800, labels=True, title=True):
         capcol = np.where((rad > .9)[:, None], np.array([150, 102, 56], np.float32)[None], np.array([238, 205, 148], np.float32)[None] * rings[:, None])
         col = np.where((cr > 0)[:, None], capcol, col) * light[:, None]
         gray = col.mean(1, keepdims=True); col = gray + (col - gray) * 1.12   # тёплая сосна, как на фото
+        col = np.where(found_a[mid][:, None], concrete[None] * light[:, None], col)   # бетонная лента
         img[yy_, xx_] = np.clip(col, 0, 255).astype(np.uint8)
     del tri_id, wa, wb, HY, HX
     # тонкий контур по перепадам глубины — брёвна читаются чётче
@@ -440,14 +479,15 @@ def render(S, width=1200, height=800, labels=True, title=True):
         pill(m_(A) + ' м', pt((0, 0, zf_)))
         pill(m_(B) + ' м', pt((xr, 0, 0)))
         xh = -A / 2 - e - .35
-        d.line([pt((xh, 0, zf_)), pt((xh, top, zf_))], fill=(138, 90, 43), width=2)
+        lf = info.get('lift', 0)
+        d.line([pt((xh, lf, zf_)), pt((xh, top, zf_))], fill=(138, 90, 43), width=2)
         two = int(S['floors']) == 2
-        pill((m_(S['H1']) + ' + ' + m_(S['H2']) if two else m_(S['H1'])) + ' м', pt((xh, top / 2, zf_)))
+        pill((m_(S['H1']) + ' + ' + m_(S['H2']) if two else m_(S['H1'])) + ' м', pt((xh, (top + lf) / 2, zf_)))
         if S['R'] > 0:
             pill('фронтон ' + m_(S['R']) + ' м', pt((-A / 2 - e - .2, top + S['R'] * .45, 0)))
         lng = S.get('side') == 'long'
         if S['ext'] == 'veranda':
-            vw_ = min(S['vw'], A if lng else B)
+            vw_ = A if lng else B
             pill('веранда ' + m_(S['vl']) + ' × ' + m_(vw_) + ' м',
                  pt((0, top + .35, B / 2 + S['vl'] + .2) if lng else (A / 2 + S['vl'] + .2, top + .35, 0)))
         elif S['ext'] == 'overhang':

@@ -66,8 +66,8 @@ def kp_page(p, me, csrf, client=None, items=None, note='', recent=(), **kw):
 <div class="fields"><div class="if-pcustom">{_num('partition_length', p['partition_length'], 'Общая длина перегородок, м')}</div>
 <div class="if-p2 full">{_radio('partitions2', p['partitions2'], [('same', '2 этаж: такие же'), ('none', '2 этаж: без перегородок')])}</div></div>
 {_radio('extension_mode', p['extension_mode'], [('none', 'Без веранды'), ('veranda', 'Веранда'), ('overhang', 'Только выносы')])}
-<div class="if-side full">{_radio('extension_side', p.get('extension_side') or 'short', [('short', 'По короткой стене'), ('long', 'По длинной стене')])}</div>
-<div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div><div class="if-ver">{_num('veranda_width', p['veranda_width'], 'Ширина веранды, м')}</div>
+<div class="if-side full">{_radio('extension_side', p.get('extension_side') or 'short', [('short', 'Во всю короткую стену'), ('long', 'Во всю длинную стену')])}</div>
+<div class="fields"><div class="if-ver">{_num('veranda_length', p['veranda_length'], 'Длина веранды, м')}</div>
 <div class="if-ovh">{_num('overhang_length', p['overhang_length'], 'Длина выносов (каждого бревна), м')}</div></div></div></section>
 
 <section class="panel"><header class="ph"><h2>Доставка</h2></header><div class="pb">

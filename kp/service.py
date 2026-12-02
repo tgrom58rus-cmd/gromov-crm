@@ -50,7 +50,7 @@ def calculate(p):
     partitions = plen > 0
     ext = p.get('extension_mode') if p.get('extension_mode') in ('veranda', 'overhang') else 'none'
     vl = _f(p, 'veranda_length', None, 'veranda_length') if ext == 'veranda' else 0
-    vw = _f(p, 'veranda_width', None, 'veranda_width') if ext == 'veranda' else 0
+    vw = 0                                  # ширина веранды = длина выбранной стены (считает калькулятор)
     ol = _f(p, 'overhang_length', None, 'overhang_length') if ext == 'overhang' else 0
     mode = p.get('delivery_mode') if p.get('delivery_mode') in ('pickup', 'city', 'manual') else 'pickup'
     city = p.get('city') if mode == 'city' and p.get('city') in CITIES else None
